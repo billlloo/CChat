@@ -1,0 +1,157 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function memberPath() {
+      return /databases/$(database)/documents/members/$(request.auth.uid);
+    }
+
+    function isMember() {
+      return signedIn() && exists(memberPath());
+    }
+
+    function memberData() {
+      return get(memberPath()).data;
+    }
+
+    function isAdmin() {
+      return isMember() && memberData().role == 'admin';
+    }
+
+    function validStorageUrl(value) {
+      return value == null || (
+        value is string
+        && value.size() > 0
+        && value.size() < 2048
+        && (
+          value.matches('https://firebasestorage\\.googleapis\\.com/.*')
+          || value.matches('https://storage\\.googleapis\\.com/.*')
+        )
+      );
+    }
+
+    // 房名要喺未登入嘅登入頁顯示，所以只公開讀取呢一份文件。
+    match /settings/room {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isMember()
+        && request.resource.data.keys().hasOnly(['roomName', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['roomName', 'updatedAt', 'updatedBy'])
+        && request.resource.data.roomName is string
+        && request.resource.data.roomName.size() > 0
+        && request.resource.data.roomName.size() <= 50
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // members 文件只可以由管理員喺 Firebase Console 建立／刪除／改角色。
+    // 用戶自己只可以更新頭像同最後在線時間。
+    match /members/{uid} {
+      allow get, list: if isMember();
+      allow create, delete: if false;
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && isMember()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['avatarUrl', 'avatarPath', 'lastSeenAt'])
+        && validStorageUrl(request.resource.data.get('avatarUrl', null))
+        && (
+          request.resource.data.get('avatarPath', null) == null
+          || (
+            request.resource.data.avatarPath is string
+            && request.resource.data.avatarPath.matches('avatars/' + uid + '/[^/]+')
+          )
+        )
+        && (
+          request.resource.data.get('lastSeenAt', null) == null
+          || (
+            request.resource.data.lastSeenAt is timestamp
+            && request.resource.data.lastSeenAt <= request.time
+          )
+        );
+    }
+
+    match /messages/{messageId} {
+      allow get, list: if isMember();
+
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly([
+          'senderUid', 'senderName', 'type', 'text', 'mediaUrl',
+          'storagePath', 'replyToId', 'createdAt', 'editedAt', 'readBy'
+        ])
+        && request.resource.data.keys().hasAll([
+          'senderUid', 'senderName', 'type', 'text', 'mediaUrl',
+          'storagePath', 'replyToId', 'createdAt', 'editedAt', 'readBy'
+        ])
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.senderName == memberData().username
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.editedAt == null
+        && request.resource.data.readBy is map
+        && request.resource.data.readBy.size() == 0
+        && (
+          request.resource.data.replyToId == null
+          || (
+            request.resource.data.replyToId is string
+            && request.resource.data.replyToId.size() > 0
+            && request.resource.data.replyToId.size() <= 128
+          )
+        )
+        && (
+          (
+            request.resource.data.type == 'text'
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 2000
+            && request.resource.data.mediaUrl == null
+            && request.resource.data.storagePath == null
+          )
+          || (
+            request.resource.data.type == 'image'
+            && request.resource.data.text == ''
+            && validStorageUrl(request.resource.data.mediaUrl)
+            && request.resource.data.mediaUrl != null
+            && request.resource.data.storagePath is string
+            && request.resource.data.storagePath.matches(
+              'chat-images/' + request.auth.uid + '/' + messageId + '\\.(jpg|png|gif|webp)'
+            )
+          )
+        );
+
+      // 寄件者只可以編輯自己嘅文字訊息；收件者只可以加自己嘅已讀時間。
+      allow update: if isMember() && (
+        (
+          resource.data.senderUid == request.auth.uid
+          && resource.data.type == 'text'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['text', 'editedAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.editedAt == request.time
+        )
+        || (
+          resource.data.senderUid != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['readBy'])
+          && request.resource.data.readBy is map
+          && request.resource.data.readBy[request.auth.uid] == request.time
+          && request.resource.data.readBy.diff(resource.data.readBy).affectedKeys()
+            .hasOnly([request.auth.uid])
+        )
+      );
+
+      allow delete: if isMember()
+        && (resource.data.senderUid == request.auth.uid || isAdmin());
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

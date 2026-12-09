@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>私人 Chatroom</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrap" id="authWrap" style="display:none">
+    <div id="auth">
+      <h1 id="authTitle">私人 Chatroom</h1>
+      <div id="configBox" class="setup-note" style="display:none">
+        <h2>未完成 Firebase 設定</h2>
+        <p>呢個網站已經部署好，但 <code>firebase-config.js</code> 入面仲係範例值。跟 README 完成 Firebase 設定，再填入 web config 先登入到。</p>
+      </div>
+      <div id="loginBox" style="display:none">
+        <h2>登入</h2>
+        <form class="auth" id="loginForm">
+          <input id="loginEmail" type="email" placeholder="Email" autocomplete="username" required>
+          <input id="loginPassword" type="password" placeholder="密碼" autocomplete="current-password" required>
+          <button id="loginBtn" type="submit">登入</button>
+        </form>
+        <p class="error" id="loginError"></p>
+        <p class="hint">帳號由管理員喺 Firebase Console 建立，呢度唔開放註冊。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap" id="chatWrap" style="display:none">
+    <header>
+      <button class="avatar-btn" id="myAvatarBtn" title="撳嚟換頭像"><span id="myAvatar"></span></button>
+      <div class="room">
+        <div class="room-name" id="roomName" title="撳嚟改房名">私人 Chatroom</div>
+        <div class="presence"><span class="dot" id="presenceDot"></span><span id="presenceText"></span></div>
+      </div>
+      <button class="icon-btn" id="searchToggleBtn" title="搜尋訊息">🔍</button>
+      <a id="adminLink" href="admin.html" style="display:none">後台</a>
+      <button class="logout-btn" id="logoutBtn" type="button">登出</button>
+    </header>
+
+    <div id="searchBar">
+      <input id="searchInput" placeholder="搜尋舊訊息..." autocomplete="off">
+      <button class="icon-btn" id="searchBtn" title="搜尋">🔍</button>
+      <button class="icon-btn" id="searchClose" title="閂">✕</button>
+    </div>
+    <div id="searchResults"></div>
+
+    <div id="messages"></div>
+
+    <div id="replyBar">
+      <span id="replyText"></span>
+      <button id="replyCancel" type="button">✕</button>
+    </div>
+
+    <div id="emojiPanel"></div>
+
+    <div id="inputBar">
+      <button class="icon-btn" id="emojiBtn" title="表情">😊</button>
+      <button class="icon-btn" id="imageBtn" title="傳相">📷</button>
+      <input id="input" autocomplete="off" placeholder="打啲嘢...">
+      <button class="send-btn" id="sendBtn" title="傳送">➤</button>
+    </div>
+  </div>
+
+  <input type="file" id="imageInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
+  <input type="file" id="avatarInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
+
+  <!-- 圖片全屏預覽（頁內 lightbox，唔開新分頁） -->
+  <div id="imageViewer" style="display:none">
+    <button id="imageViewerClose" type="button" title="退出預覽" aria-label="退出預覽">✕</button>
+    <img id="imageViewerImg" alt="圖片預覽">
+  </div>
+
+  <script type="module" src="client.js"></script>
+</body>
+</html>

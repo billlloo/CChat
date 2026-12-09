@@ -1,0 +1,112 @@
+    /* 注意：輸入框字體唔可以細過 16px，否則 iOS Safari 撳入去會自動放大成個畫面 */
+    * { box-sizing: border-box; }
+    /* Step 12：成個站係 app 殼，文件本身永遠唔捲動（唔會有文件 scrollbar 彈出嚟令畫面跳）；得訊息區同登入表先可以內部捲動 */
+    html, body { height: 100%; overflow: hidden; }
+    body { font-family: -apple-system, "Segoe UI", "PingFang HK", "Microsoft JhengHei", sans-serif; margin: 0; background: #efeae2; color: #111b21; }
+    button { font-family: inherit; cursor: pointer; }
+    input { font-family: inherit; }
+
+    /* Step 11：.wrap 固定喺畫面（唔畀 Safari 捲走），高度平時 100dvh，鍵盤彈出嗰陣由 client.js 嘅 Visual Viewport 邏輯改做真正見到嘅高度 */
+    .wrap { max-width: 720px; margin: 0 auto; height: 100dvh; display: flex; flex-direction: column; background: #efeae2; position: fixed; top: 0; left: 0; right: 0; }
+
+    /* 頂欄 */
+    /* 鍵盤彈出時：viewport 會縮細（見 interactive-widget=resizes-content），以下各欄 flex-shrink: 0，唔會畀壓扁，只係 #messages 會縮細；頂欄永遠留喺頂 */
+    header { display: flex; align-items: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08); z-index: 5; flex-shrink: 0; }
+    .avatar-btn { border: none; background: none; padding: 0; flex-shrink: 0; }
+    .avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; display: block; background: #00a884; color: #fff; font-size: 18px; line-height: 40px; text-align: center; font-weight: 600; }
+    .room { flex: 1; min-width: 0; }
+    .room-name { font-size: 17px; font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .room-name:hover { text-decoration: underline; }
+    .presence { font-size: 12px; color: #8696a0; display: flex; align-items: center; gap: 5px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc; display: inline-block; }
+    .dot.online { background: #25d366; }
+    .icon-btn { border: none; background: #f0f2f5; width: 36px; height: 36px; border-radius: 50%; font-size: 17px; line-height: 1; flex-shrink: 0; }
+    .icon-btn:hover { background: #e4e6e9; }
+    header a { font-size: 13px; color: #008069; text-decoration: none; white-space: nowrap; }
+    .logout-btn { border: 1px solid #ddd; background: #fff; border-radius: 999px; padding: 7px 12px; font-size: 13px; white-space: nowrap; }
+    .logout-btn:hover { background: #f5f5f5; }
+
+    /* 搜尋列 */
+    #searchBar { display: none; padding: 8px 12px; background: #fff; border-bottom: 1px solid #eee; gap: 8px; flex-shrink: 0; }
+    #searchBar.open { display: flex; }
+    #searchInput { flex: 1; border: 1px solid #ddd; border-radius: 999px; padding: 8px 14px; font-size: 16px; outline: none; }
+    /* Step 14：scrollbar-gutter 預留位 — 訊息區 scrollbar 出現／消失嗰陣，內容闊度唔會變，唔會左右跳，更加唔會因為圖片高度跟闊度變而不停彈跳 */
+    #searchResults { display: none; background: #fff; border-bottom: 1px solid #eee; max-height: 220px; overflow-y: auto; scrollbar-gutter: stable; }
+    #searchResults.open { display: block; }
+    .search-item { padding: 9px 14px; border-bottom: 1px solid #f0f0f0; cursor: pointer; font-size: 14px; }
+    .search-item:hover { background: #f5f5f5; }
+    .search-item .meta { font-size: 12px; color: #8696a0; }
+
+    /* 訊息區 */
+    /* scrollbar-gutter: stable 預留 scrollbar 位，scrollbar 出現／消失都唔會改變內容闊度（見 Step 14） */
+    #messages { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 4px; scrollbar-gutter: stable; }
+    .day-sep { text-align: center; margin: 10px 0 6px; }
+    .day-sep span { background: #fff; color: #667781; font-size: 12px; padding: 5px 12px; border-radius: 8px; box-shadow: 0 1px 1px rgba(0,0,0,.08); }
+    .msg-row { display: flex; align-items: flex-end; gap: 8px; max-width: 100%; }
+    .msg-row.own { justify-content: flex-end; }
+    .msg-row .avatar { width: 32px; height: 32px; font-size: 14px; line-height: 32px; flex-shrink: 0; }
+    .bubble { max-width: 72%; padding: 8px 11px 6px; border-radius: 14px; background: #fff; box-shadow: 0 1px 1px rgba(0,0,0,.08); position: relative; word-break: break-word; }
+    .msg-row.own .bubble { background: #d9fdd3; }
+    .bubble .sender { font-size: 12.5px; font-weight: 600; color: #008069; margin-bottom: 2px; }
+    .msg-row.own .bubble .sender { display: none; }
+    .bubble .text { font-size: 15px; line-height: 1.45; white-space: pre-wrap; }
+    .bubble img.msg-img { max-width: 100%; border-radius: 10px; display: block; cursor: pointer; }
+    .quote { background: rgba(0,0,0,.06); border-left: 3px solid #00a884; border-radius: 6px; padding: 5px 8px; margin-bottom: 5px; font-size: 13px; cursor: pointer; }
+    .quote .q-sender { font-weight: 600; color: #008069; }
+    .quote .q-text { color: #667781; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .meta-line { display: flex; justify-content: flex-end; align-items: center; gap: 5px; margin-top: 3px; font-size: 11px; color: #8696a0; }
+    .meta-line .read { font-size: 11px; }
+    .meta-line .read.read-done { color: #53bdeb; }
+    .meta-line .edited { font-size: 11px; }
+    .actions { display: none; gap: 4px; margin-top: 4px; }
+    .msg-row.show-actions .actions { display: flex; }
+    @media (hover: hover) { .msg-row:hover .actions { display: flex; } }
+    .actions button { border: 1px solid #ddd; background: #fff; border-radius: 999px; padding: 3px 9px; font-size: 12px; color: #555; }
+    .actions button:hover { background: #f0f2f5; }
+    .bubble.flash { animation: flash 1.2s ease; }
+    @keyframes flash { 0%, 100% { box-shadow: 0 1px 1px rgba(0,0,0,.08); } 30% { box-shadow: 0 0 0 3px #00a884; } }
+
+    /* 回覆列 */
+    #replyBar { display: none; align-items: center; gap: 8px; padding: 7px 14px; background: #f0f2f5; border-top: 1px solid #e0e0e0; font-size: 13px; flex-shrink: 0; }
+    #replyBar.open { display: flex; }
+    #replyText { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #667781; }
+    #replyCancel { border: none; background: none; font-size: 16px; }
+
+    /* emoji 面板 */
+    #emojiPanel { display: none; background: #fff; border-top: 1px solid #eee; padding: 10px; max-height: 180px; overflow-y: auto; flex-shrink: 0; scrollbar-gutter: stable; }
+    #emojiPanel.open { display: block; }
+    #emojiPanel span { font-size: 24px; padding: 4px; cursor: pointer; display: inline-block; }
+    #emojiPanel span:hover { background: #f0f2f5; border-radius: 8px; }
+
+    /* 輸入列 */
+    /* 底邊加埋 iPhone 安全區（Home Indicator 嗰位），唔係輸入框會畀佢遮住少少 */
+    #inputBar { display: flex; align-items: center; gap: 8px; padding: 9px 12px calc(9px + env(safe-area-inset-bottom, 0px)); background: #fff; flex-shrink: 0; }
+    #input { flex: 1; border: 1px solid #ddd; border-radius: 999px; padding: 10px 15px; font-size: 16px; outline: none; }
+    #input:focus { border-color: #00a884; }
+    .send-btn { border: none; background: #00a884; color: #fff; width: 42px; height: 42px; border-radius: 50%; font-size: 17px; flex-shrink: 0; }
+    .send-btn:hover { background: #008069; }
+
+    /* 登入 / 設定 */
+    /* 登入表自己可以捲（橫向手機熒幕矮嗰陣都撳到晒所有格） */
+    #authWrap { overflow-y: auto; }
+    #auth { max-width: 420px; margin: 40px auto; padding: 0 16px; }
+    form.auth { display: flex; flex-direction: column; gap: 10px; }
+    form.auth input { padding: 11px 13px; border: 1px solid #ddd; border-radius: 10px; font-size: 16px; }
+    form.auth button { padding: 11px; border: none; border-radius: 999px; background: #00a884; color: #fff; font-size: 15px; }
+    form.auth button:hover { background: #008069; }
+    .error { color: #c00; font-size: 14px; }
+    .hint { color: #667781; font-size: 13px; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 18px; }
+
+    /* 圖片全屏預覽（頁內 lightbox，唔開新分頁） */
+    #imageViewer { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.92); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+    #imageViewerImg { max-width: 100vw; max-height: 100dvh; object-fit: contain; }
+    /* 左上角退出掣（跟埋 iPhone 安全區） */
+    #imageViewerClose { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); width: 44px; height: 44px; border-radius: 50%; border: none; background: rgba(255, 255, 255, 0.18); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
+    #imageViewerClose:active { background: rgba(255, 255, 255, 0.32); }
+
+    /* Firebase v2：未填 config／未建立 member profile 嗰陣嘅提示 */
+    .setup-note { background: #fff; border-left: 4px solid #d97706; border-radius: 10px; padding: 12px 14px; line-height: 1.55; }
+    .setup-note code { word-break: break-all; }
+    form.auth button:disabled { background: #9db8b1; cursor: wait; }
