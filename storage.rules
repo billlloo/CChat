@@ -1,7 +1,6 @@
 rules_version = '2';
 
 // 重要：publish 之前，將下面兩個 placeholder 換成 Firebase Authentication 入面
-// 你同女朋友嘅 UID。唔好保留 placeholder，否則圖片上傳會被拒絕。
 service firebase.storage {
   match /b/{bucket}/o {
     function isAllowedUser() {
