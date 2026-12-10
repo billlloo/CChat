@@ -3,12 +3,13 @@
 // 呢啲值係公開嘅 app 識別資料，唔係密碼；真正保安靠 Authentication + Security Rules。
 // 千祈唔好將 service account key、private key 或任何密碼放喺呢度。
 export const firebaseConfig = {
-  apiKey: 'REPLACE_API_KEY',
-  authDomain: 'REPLACE_PROJECT_ID.firebaseapp.com',
-  projectId: 'REPLACE_PROJECT_ID',
-  storageBucket: 'cchat-881d2.firebasestorage.app',
-  messagingSenderId: 'REPLACE_MESSAGING_SENDER_ID',
-  appId: 'REPLACE_APP_ID',
+  apiKey: "AIzaSyD0SxtGLVxnO74FF8OVHPvGwamnTN35wDo",
+  authDomain: "cchat-881d2.firebaseapp.com",
+  projectId: "cchat-881d2",
+  storageBucket: "cchat-881d2.firebasestorage.app",
+  messagingSenderId: "511358413837",
+  appId: "1:511358413837:web:152427c4a443693f227944",
+  measurementId: "G-3NFD0ZC7B6"
 };
 
 export const firebaseConfigReady = Object.values(firebaseConfig)
