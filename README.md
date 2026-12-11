@@ -1,4 +1,4 @@
-# CChat — 私人 Chatroom v2.2.0
+# CChat — 私人 Chatroom v2.3.0
 
 兩個人用嘅私人聊天室。前端係靜態網站，部署喺 GitHub Pages；登入、訊息同圖片分別用 Firebase Authentication、Cloud Firestore 同 Cloud Storage。舊訊息唔遷移，呢個版本由零開始。
 

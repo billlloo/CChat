@@ -411,7 +411,7 @@ function validateImage(file, maxBytes) {
 }
 
 document.getElementById('changeAvatarBtn').addEventListener('click', () => {
-  closeSettingsMenu();
+  document.getElementById('avatarOverlay').style.display = 'none';
   document.getElementById('avatarInput').click();
 });
 
@@ -436,9 +436,57 @@ document.getElementById('avatarInput').addEventListener('change', async (e) => {
     }
   } catch (err) {
     if (uploadedPath) deleteObject(ref(storage, uploadedPath)).catch(() => {});
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
   }
 });
+
+// ---------- 自訂彈窗（取代原生 prompt／alert／confirm） ----------
+let modalResolve = null;
+function closeModal(value) {
+  document.getElementById('modalOverlay').style.display = 'none';
+  if (modalResolve) modalResolve(value);
+  modalResolve = null;
+}
+function openModal({ title, message = '', inputValue = null, confirmText = '確定', cancelText = '取消', danger = false }) {
+  return new Promise((resolve) => {
+    modalResolve = resolve;
+    document.getElementById('modalTitle').textContent = title;
+    const msg = document.getElementById('modalMessage');
+    msg.textContent = message;
+    msg.style.display = message ? 'block' : 'none';
+    const input = document.getElementById('modalInput');
+    input.style.display = inputValue === null ? 'none' : 'block';
+    input.value = inputValue || '';
+    const cancel = document.getElementById('modalCancel');
+    cancel.textContent = cancelText;
+    cancel.style.display = cancelText ? 'block' : 'none';
+    const confirmBtn = document.getElementById('modalConfirm');
+    confirmBtn.textContent = confirmText;
+    confirmBtn.className = danger ? 'danger' : '';
+    document.getElementById('modalOverlay').style.display = 'flex';
+    if (inputValue !== null) setTimeout(() => { input.focus(); input.select(); }, 50);
+  });
+}
+document.getElementById('modalCancel').addEventListener('click', () => closeModal(null));
+document.getElementById('modalConfirm').addEventListener('click', () => {
+  const input = document.getElementById('modalInput');
+  closeModal(input.style.display === 'none' ? true : input.value);
+});
+document.getElementById('modalOverlay').addEventListener('click', (e) => {
+  if (e.target.id === 'modalOverlay') closeModal(null);
+});
+document.getElementById('modalInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('modalConfirm').click();
+});
+function showPrompt(title, value) {
+  return openModal({ title, inputValue: value, confirmText: '儲存' });
+}
+function showAlert(message) {
+  return openModal({ title: '提示', message, confirmText: '好', cancelText: '' });
+}
+function showConfirm(message) {
+  return openModal({ title: '確認', message, confirmText: '刪除', danger: true });
+}
 
 // ---------- 設定選單 ----------
 const settingsMenu = document.getElementById('settingsMenu');
@@ -455,16 +503,14 @@ document.getElementById('settingsBtn').addEventListener('click', (e) => {
 settingsMenu.addEventListener('click', (e) => e.stopPropagation());
 document.addEventListener('click', closeSettingsMenu);
 
-async function renameUser(target) {
-  if (!me || !target) return;
-  const next = prompt(`將${target.uid === me.uid ? '自己' : target.username}嘅名稱改做咩？`, target.username);
-  if (next === null) return;
+async function renameUser(target, next) {
+  if (!me || !target || next === null) return false;
   const trimmed = next.trim();
   if (!trimmed || trimmed.length > 30) {
-    alert('名稱要 1 至 30 個字');
-    return;
+    showAlert('名稱要 1 至 30 個字');
+    return false;
   }
-  if (trimmed === target.username) return;
+  if (trimmed === target.username) return true;
   const oldName = target.username;
   const actorName = target.uid === me.uid ? trimmed : me.username;
   try {
@@ -485,22 +531,51 @@ async function renameUser(target) {
       editedAt: null,
       readBy: {},
     });
+    return true;
   } catch (err) {
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
+    return false;
   }
 }
-document.getElementById('renameSelfBtn').addEventListener('click', () => {
-  closeSettingsMenu();
-  renameUser(me);
-});
-document.getElementById('renamePartnerBtn').addEventListener('click', () => {
-  closeSettingsMenu();
+function openRenamePanel() {
   const partner = partnerUser();
-  if (!partner) {
-    alert('未搵到對方用戶');
-    return;
-  }
-  renameUser(partner);
+  document.getElementById('renameSelfInput').value = me.username;
+  document.getElementById('renamePartnerInput').value = partner ? partner.username : '';
+  document.getElementById('renamePartnerInput').disabled = !partner;
+  document.getElementById('renamePartnerSave').disabled = !partner;
+  document.getElementById('renameOverlay').style.display = 'flex';
+}
+document.getElementById('renameBtn').addEventListener('click', () => {
+  closeSettingsMenu();
+  openRenamePanel();
+});
+document.getElementById('renameClose').addEventListener('click', () => {
+  document.getElementById('renameOverlay').style.display = 'none';
+});
+document.getElementById('renameOverlay').addEventListener('click', (e) => {
+  if (e.target.id === 'renameOverlay') e.target.style.display = 'none';
+});
+document.getElementById('renameSelfSave').addEventListener('click', async () => {
+  if (await renameUser(me, document.getElementById('renameSelfInput').value)) openRenamePanel();
+});
+document.getElementById('renamePartnerSave').addEventListener('click', async () => {
+  const partner = partnerUser();
+  if (partner && await renameUser(partner, document.getElementById('renamePartnerInput').value)) openRenamePanel();
+});
+
+document.getElementById('myAvatarBtn').addEventListener('click', () => {
+  closeSettingsMenu();
+  const preview = document.getElementById('avatarPreview');
+  preview.innerHTML = '';
+  preview.appendChild(avatarEl(me, 'avatar'));
+  document.getElementById('avatarPreviewName').textContent = me.username;
+  document.getElementById('avatarOverlay').style.display = 'flex';
+});
+document.getElementById('avatarClose').addEventListener('click', () => {
+  document.getElementById('avatarOverlay').style.display = 'none';
+});
+document.getElementById('avatarOverlay').addEventListener('click', (e) => {
+  if (e.target.id === 'avatarOverlay') e.target.style.display = 'none';
 });
 
 document.getElementById('changeBackgroundBtn').addEventListener('click', () => {
@@ -526,7 +601,7 @@ document.getElementById('backgroundInput').addEventListener('change', async (e) 
     if (oldPath && oldPath !== uploadedPath) deleteObject(ref(storage, oldPath)).catch(() => {});
   } catch (err) {
     if (uploadedPath) deleteObject(ref(storage, uploadedPath)).catch(() => {});
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
   }
 });
 document.getElementById('resetBackgroundBtn').addEventListener('click', async () => {
@@ -540,18 +615,18 @@ document.getElementById('resetBackgroundBtn').addEventListener('click', async ()
     applyBackground();
     if (oldPath) deleteObject(ref(storage, oldPath)).catch(() => {});
   } catch (err) {
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
   }
 });
 
 // ---------- 房名 ----------
 document.getElementById('roomName').addEventListener('click', async () => {
   if (!me) return;
-  const next = prompt('改房名做咩？', roomName);
+  const next = await showPrompt('改房名做咩？', roomName);
   if (next === null) return;
   const trimmed = next.trim();
   if (!trimmed || trimmed.length > 50) {
-    alert('房名要 1 至 50 個字');
+    showAlert('房名要 1 至 50 個字');
     return;
   }
   try {
@@ -562,7 +637,7 @@ document.getElementById('roomName').addEventListener('click', async () => {
     });
     setRoomName(trimmed);
   } catch (err) {
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
   }
 });
 
@@ -858,11 +933,11 @@ function cancelReply() {
 document.getElementById('replyCancel').addEventListener('click', cancelReply);
 
 async function editMessage(msg) {
-  const text = prompt('編輯訊息：', msg.text);
+  const text = await showPrompt('編輯訊息', msg.text);
   if (text === null) return;
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 2000) {
-    alert('訊息要 1 至 2000 個字');
+    showAlert('訊息要 1 至 2000 個字');
     return;
   }
   try {
@@ -871,12 +946,12 @@ async function editMessage(msg) {
       editedAt: serverTimestamp(),
     });
   } catch (err) {
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
   }
 }
 
 async function deleteMessage(msg) {
-  if (!confirm('確定刪除呢則訊息？')) return;
+  if (!await showConfirm('確定刪除呢則訊息？')) return;
   try {
     await deleteDoc(doc(db, 'messages', msg.id));
     if (replyTo && replyTo.id === msg.id) cancelReply();
@@ -884,7 +959,7 @@ async function deleteMessage(msg) {
       deleteObject(ref(storage, msg.storagePath)).catch(() => {});
     }
   } catch (err) {
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
   }
 }
 
@@ -893,7 +968,7 @@ async function sendText() {
   const text = form.value.trim();
   if (!text || !me) return;
   if (text.length > 2000) {
-    alert('訊息最多 2000 個字');
+    showAlert('訊息最多 2000 個字');
     return;
   }
   const replyToId = replyTo ? replyTo.id : null;
@@ -914,7 +989,7 @@ async function sendText() {
     });
   } catch (err) {
     form.value = text;
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
   }
 }
 document.getElementById('sendBtn').addEventListener('click', sendText);
@@ -974,7 +1049,7 @@ document.getElementById('imageInput').addEventListener('change', async (e) => {
     cancelReply();
   } catch (err) {
     if (storagePath) deleteObject(ref(storage, storagePath)).catch(() => {});
-    alert(friendlyError(err));
+    showAlert(friendlyError(err));
   }
 });
 
@@ -1038,7 +1113,7 @@ async function doSearch() {
             if (!await loadOlderMessages()) break;
           }
           if (messages.has(msg.id)) scrollToMessage(msg.id);
-          else alert('搵唔到呢則訊息，可能已經刪除');
+          else showAlert('搵唔到呢則訊息，可能已經刪除');
         });
         res.appendChild(item);
       });

@@ -39,9 +39,8 @@
       <div class="settings-wrap">
         <button class="settings-btn" id="settingsBtn" type="button" aria-haspopup="true" aria-expanded="false">設定</button>
         <div class="settings-menu" id="settingsMenu" style="display:none">
-          <button type="button" id="renameSelfBtn">更改自己名稱</button>
-          <button type="button" id="renamePartnerBtn">更改對方名稱</button>
-          <button type="button" id="changeAvatarBtn">更換自己頭像</button>
+          <button type="button" id="renameBtn">更改名稱</button>
+          <button type="button" id="myAvatarBtn">自己頭像</button>
           <button type="button" id="changeBackgroundBtn">更改對話背景圖</button>
           <button type="button" id="resetBackgroundBtn">回復預設背景</button>
           <button type="button" id="logoutBtn" class="danger">登出</button>
@@ -77,6 +76,41 @@
   <input type="file" id="imageInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
   <input type="file" id="avatarInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
   <input type="file" id="backgroundInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
+
+  <div id="modalOverlay" style="display:none">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-title" id="modalTitle"></div>
+      <div class="modal-message" id="modalMessage" style="display:none"></div>
+      <input id="modalInput" autocomplete="off" style="display:none">
+      <div class="modal-actions">
+        <button type="button" id="modalCancel">取消</button>
+        <button type="button" id="modalConfirm">確定</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="renameOverlay" class="panel-overlay" style="display:none">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-title">更改名稱</div>
+      <label class="field-label" for="renameSelfInput">自己</label>
+      <div class="field-row"><input id="renameSelfInput" autocomplete="off"><button type="button" id="renameSelfSave">儲存</button></div>
+      <label class="field-label" for="renamePartnerInput">對方</label>
+      <div class="field-row"><input id="renamePartnerInput" autocomplete="off"><button type="button" id="renamePartnerSave">儲存</button></div>
+      <div class="modal-actions"><button type="button" id="renameClose">關閉</button></div>
+    </div>
+  </div>
+
+  <div id="avatarOverlay" class="panel-overlay" style="display:none">
+    <div class="modal-card avatar-card" role="dialog" aria-modal="true">
+      <div class="modal-title">自己頭像</div>
+      <div id="avatarPreview"></div>
+      <div class="avatar-name" id="avatarPreviewName"></div>
+      <div class="modal-actions">
+        <button type="button" id="avatarClose">關閉</button>
+        <button type="button" id="changeAvatarBtn">更改頭像</button>
+      </div>
+    </div>
+  </div>
 
   <!-- 圖片全屏預覽（頁內 lightbox，唔開新分頁） -->
   <div id="imageViewer" style="display:none">

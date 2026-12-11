@@ -118,3 +118,31 @@
     .setup-note { background: #fff; border-left: 4px solid #d97706; border-radius: 10px; padding: 12px 14px; line-height: 1.55; }
     .setup-note code { word-break: break-all; }
     form.auth button:disabled { background: #9db8b1; cursor: wait; }
+
+    /* 自訂彈窗：取代 iPhone 原生 prompt／alert／confirm，配合 CChat 綠色主題 */
+    #modalOverlay { position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(17,27,33,.48); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .modal-card { width: min(100%, 380px); background: #fff; border-radius: 22px; padding: 22px; box-shadow: 0 24px 60px rgba(0,0,0,.28); animation: modal-in .18s ease-out; }
+    @keyframes modal-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+    .modal-title { font-size: 18px; font-weight: 700; line-height: 1.4; margin-bottom: 14px; }
+    .modal-message { font-size: 15px; line-height: 1.55; color: #3b4a54; margin-bottom: 14px; white-space: pre-wrap; word-break: break-word; }
+    #modalInput { width: 100%; border: 1.5px solid #d7dee2; border-radius: 14px; padding: 12px 14px; font-size: 16px; outline: none; background: #f7f9fa; }
+    #modalInput:focus { border-color: #00a884; background: #fff; box-shadow: 0 0 0 3px rgba(0,168,132,.14); }
+    .modal-actions { display: flex; gap: 10px; margin-top: 18px; }
+    .modal-actions button { flex: 1; border: none; border-radius: 999px; padding: 12px 16px; font-size: 15px; font-weight: 600; }
+    #modalCancel { background: #eef2f3; color: #3b4a54; }
+    #modalConfirm { background: #00a884; color: #fff; }
+    #modalConfirm.danger { background: #d32f2f; }
+    .modal-actions button:active { transform: scale(.98); }
+
+    .panel-overlay { position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(17,27,33,.48); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .field-label { display: block; font-size: 13px; font-weight: 600; color: #667781; margin: 14px 0 7px; }
+    .field-row { display: flex; gap: 9px; }
+    .field-row input { flex: 1; min-width: 0; border: 1.5px solid #d7dee2; border-radius: 14px; padding: 11px 13px; font-size: 16px; outline: none; background: #f7f9fa; }
+    .field-row input:focus { border-color: #00a884; background: #fff; box-shadow: 0 0 0 3px rgba(0,168,132,.14); }
+    .field-row button { border: none; border-radius: 999px; padding: 0 18px; background: #00a884; color: #fff; font-size: 14px; font-weight: 600; }
+    #renameClose, #avatarClose { background: #eef2f3; color: #3b4a54; }
+    #changeAvatarBtn { background: #00a884; color: #fff; }
+    .avatar-card { text-align: center; }
+    #avatarPreview { display: flex; justify-content: center; }
+    #avatarPreview .avatar { width: 148px; height: 148px; font-size: 58px; line-height: 148px; box-shadow: 0 14px 34px rgba(0,0,0,.18); }
+    .avatar-name { margin-top: 14px; font-size: 17px; font-weight: 700; }
