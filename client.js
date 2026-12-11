@@ -537,7 +537,13 @@ async function renameUser(target, next) {
     return false;
   }
 }
+function showRenameSaved(text) {
+  const status = document.getElementById('renameStatus');
+  status.textContent = text;
+  status.style.display = 'block';
+}
 function openRenamePanel() {
+  document.getElementById('renameStatus').style.display = 'none';
   const partner = partnerUser();
   document.getElementById('renameSelfInput').value = me.username;
   document.getElementById('renamePartnerInput').value = partner ? partner.username : '';
@@ -556,11 +562,13 @@ document.getElementById('renameOverlay').addEventListener('click', (e) => {
   if (e.target.id === 'renameOverlay') e.target.style.display = 'none';
 });
 document.getElementById('renameSelfSave').addEventListener('click', async () => {
-  if (await renameUser(me, document.getElementById('renameSelfInput').value)) openRenamePanel();
+  const name = document.getElementById('renameSelfInput').value.trim();
+  if (await renameUser(me, name)) showRenameSaved(`✓ 已儲存，自己嘅名稱已改為「${name}」`);
 });
 document.getElementById('renamePartnerSave').addEventListener('click', async () => {
   const partner = partnerUser();
-  if (partner && await renameUser(partner, document.getElementById('renamePartnerInput').value)) openRenamePanel();
+  const name = document.getElementById('renamePartnerInput').value.trim();
+  if (partner && await renameUser(partner, name)) showRenameSaved(`✓ 已儲存，對方嘅名稱已改為「${name}」`);
 });
 
 document.getElementById('myAvatarBtn').addEventListener('click', () => {
@@ -578,8 +586,19 @@ document.getElementById('avatarOverlay').addEventListener('click', (e) => {
   if (e.target.id === 'avatarOverlay') e.target.style.display = 'none';
 });
 
-document.getElementById('changeBackgroundBtn').addEventListener('click', () => {
+document.getElementById('backgroundBtn').addEventListener('click', () => {
   closeSettingsMenu();
+  document.getElementById('backgroundPreview').style.backgroundImage = me.backgroundUrl ? `url("${me.backgroundUrl}")` : '';
+  document.getElementById('backgroundOverlay').style.display = 'flex';
+});
+document.getElementById('backgroundClose').addEventListener('click', () => {
+  document.getElementById('backgroundOverlay').style.display = 'none';
+});
+document.getElementById('backgroundOverlay').addEventListener('click', (e) => {
+  if (e.target.id === 'backgroundOverlay') e.target.style.display = 'none';
+});
+document.getElementById('changeBackgroundBtn').addEventListener('click', () => {
+  document.getElementById('backgroundOverlay').style.display = 'none';
   document.getElementById('backgroundInput').click();
 });
 document.getElementById('backgroundInput').addEventListener('change', async (e) => {
@@ -605,7 +624,7 @@ document.getElementById('backgroundInput').addEventListener('change', async (e) 
   }
 });
 document.getElementById('resetBackgroundBtn').addEventListener('click', async () => {
-  closeSettingsMenu();
+  document.getElementById('backgroundOverlay').style.display = 'none';
   if (!me || !me.backgroundUrl) return;
   const oldPath = me.backgroundPath;
   try {

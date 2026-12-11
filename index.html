@@ -40,9 +40,8 @@
         <button class="settings-btn" id="settingsBtn" type="button" aria-haspopup="true" aria-expanded="false">設定</button>
         <div class="settings-menu" id="settingsMenu" style="display:none">
           <button type="button" id="renameBtn">更改名稱</button>
-          <button type="button" id="myAvatarBtn">自己頭像</button>
-          <button type="button" id="changeBackgroundBtn">更改對話背景圖</button>
-          <button type="button" id="resetBackgroundBtn">回復預設背景</button>
+          <button type="button" id="myAvatarBtn">J下自己個樣</button>
+          <button type="button" id="backgroundBtn">對話背景</button>
           <button type="button" id="logoutBtn" class="danger">登出</button>
         </div>
       </div>
@@ -96,18 +95,31 @@
       <div class="field-row"><input id="renameSelfInput" autocomplete="off"><button type="button" id="renameSelfSave">儲存</button></div>
       <label class="field-label" for="renamePartnerInput">對方</label>
       <div class="field-row"><input id="renamePartnerInput" autocomplete="off"><button type="button" id="renamePartnerSave">儲存</button></div>
+      <div class="save-status" id="renameStatus" style="display:none"></div>
       <div class="modal-actions"><button type="button" id="renameClose">關閉</button></div>
     </div>
   </div>
 
   <div id="avatarOverlay" class="panel-overlay" style="display:none">
     <div class="modal-card avatar-card" role="dialog" aria-modal="true">
-      <div class="modal-title">自己頭像</div>
+      <div class="modal-title">J下自己個樣</div>
       <div id="avatarPreview"></div>
       <div class="avatar-name" id="avatarPreviewName"></div>
       <div class="modal-actions">
         <button type="button" id="avatarClose">關閉</button>
         <button type="button" id="changeAvatarBtn">更改頭像</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="backgroundOverlay" class="panel-overlay" style="display:none">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-title">對話背景</div>
+      <div id="backgroundPreview"></div>
+      <div class="modal-actions">
+        <button type="button" id="backgroundClose">關閉</button>
+        <button type="button" id="resetBackgroundBtn">回復預設</button>
+        <button type="button" id="changeBackgroundBtn">更改背景圖</button>
       </div>
     </div>
   </div>

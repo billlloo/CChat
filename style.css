@@ -146,3 +146,8 @@
     #avatarPreview { display: flex; justify-content: center; }
     #avatarPreview .avatar { width: 148px; height: 148px; font-size: 58px; line-height: 148px; box-shadow: 0 14px 34px rgba(0,0,0,.18); }
     .avatar-name { margin-top: 14px; font-size: 17px; font-weight: 700; }
+
+    .save-status { margin-top: 16px; padding: 11px 14px; border-radius: 12px; background: #e7f8f2; color: #00775f; font-size: 14px; font-weight: 600; text-align: center; }
+    #backgroundPreview { height: 180px; border-radius: 16px; background: #efeae2; background-size: cover; background-position: center; box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
+    #backgroundClose, #resetBackgroundBtn { background: #eef2f3; color: #3b4a54; }
+    #changeBackgroundBtn { background: #00a884; color: #fff; }
