@@ -30,7 +30,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { auth, db, storage, firebaseConfigReady } from './firebase-service.js';
 
-let me = null; // { uid, username, role, avatarUrl, avatarPath, lastSeenAt }
+let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';
 let usersById = new Map();
 let replyTo = null;
@@ -162,7 +162,8 @@ function enterChat() {
   authWrap.style.display = 'none';
   chatWrap.style.display = 'flex';
   document.getElementById('adminLink').style.display = me.role === 'admin' ? 'inline' : 'none';
-  renderMyAvatar();
+  renderPartnerAvatar();
+  applyBackground();
   renderPresence();
 
   const membersQuery = query(collection(db, 'members'));
@@ -176,12 +177,14 @@ function enterChat() {
         role: data.role || 'user',
         avatarUrl: data.avatarUrl || null,
         avatarPath: data.avatarPath || null,
+        backgroundUrl: data.backgroundUrl || null,
+        backgroundPath: data.backgroundPath || null,
         lastSeenAt: data.lastSeenAt || null,
       });
     });
 
     const profileSignature = (users) => [...users.values()]
-      .map((u) => `${u.uid}|${u.username}|${u.role}|${u.avatarUrl || ''}`)
+      .map((u) => `${u.uid}|${u.username}|${u.role}|${u.avatarUrl || ''}|${u.backgroundUrl || ''}`)
       .sort()
       .join('\n');
     const profileChanged = profileSignature(usersById) !== profileSignature(nextUsers);
@@ -191,7 +194,8 @@ function enterChat() {
     if (updatedMe) {
       me = { ...me, ...updatedMe };
       document.getElementById('adminLink').style.display = me.role === 'admin' ? 'inline' : 'none';
-      renderMyAvatar();
+      renderPartnerAvatar();
+      applyBackground();
     }
     renderPresence();
     if (profileChanged) renderAll();
@@ -304,10 +308,20 @@ function avatarEl(user, cls) {
   return div;
 }
 
-function renderMyAvatar() {
-  const btn = document.getElementById('myAvatarBtn');
-  btn.innerHTML = '';
-  btn.appendChild(avatarEl(me, 'avatar'));
+function partnerUser() {
+  return [...usersById.values()].find((u) => u.uid !== me.uid) || null;
+}
+
+function renderPartnerAvatar() {
+  const holder = document.getElementById('partnerAvatar');
+  if (!holder || !me) return;
+  holder.innerHTML = '';
+  holder.appendChild(avatarEl(partnerUser(), 'avatar'));
+}
+
+function applyBackground() {
+  if (!me) return;
+  list.style.backgroundImage = me.backgroundUrl ? `url("${me.backgroundUrl}")` : '';
 }
 
 function validateImage(file, maxBytes) {
@@ -317,7 +331,8 @@ function validateImage(file, maxBytes) {
   return IMAGE_TYPES[file.type];
 }
 
-document.getElementById('myAvatarBtn').addEventListener('click', () => {
+document.getElementById('changeAvatarBtn').addEventListener('click', () => {
+  closeSettingsMenu();
   document.getElementById('avatarInput').click();
 });
 
@@ -336,13 +351,116 @@ document.getElementById('avatarInput').addEventListener('change', async (e) => {
     await updateDoc(doc(db, 'members', me.uid), { avatarUrl, avatarPath: uploadedPath });
     me.avatarUrl = avatarUrl;
     me.avatarPath = uploadedPath;
-    renderMyAvatar();
     renderAll();
     if (oldPath && oldPath !== uploadedPath) {
       deleteObject(ref(storage, oldPath)).catch(() => {});
     }
   } catch (err) {
     if (uploadedPath) deleteObject(ref(storage, uploadedPath)).catch(() => {});
+    alert(friendlyError(err));
+  }
+});
+
+// ---------- 設定選單 ----------
+const settingsMenu = document.getElementById('settingsMenu');
+function closeSettingsMenu() {
+  settingsMenu.style.display = 'none';
+  document.getElementById('settingsBtn').setAttribute('aria-expanded', 'false');
+}
+document.getElementById('settingsBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const open = settingsMenu.style.display !== 'none';
+  settingsMenu.style.display = open ? 'none' : 'block';
+  document.getElementById('settingsBtn').setAttribute('aria-expanded', String(!open));
+});
+settingsMenu.addEventListener('click', (e) => e.stopPropagation());
+document.addEventListener('click', closeSettingsMenu);
+
+async function renameUser(target) {
+  if (!me || !target) return;
+  const next = prompt(`將${target.uid === me.uid ? '自己' : target.username}嘅名稱改做咩？`, target.username);
+  if (next === null) return;
+  const trimmed = next.trim();
+  if (!trimmed || trimmed.length > 30) {
+    alert('名稱要 1 至 30 個字');
+    return;
+  }
+  if (trimmed === target.username) return;
+  const oldName = target.username;
+  const actorName = target.uid === me.uid ? trimmed : me.username;
+  try {
+    await updateDoc(doc(db, 'members', target.uid), { username: trimmed });
+    if (target.uid === me.uid) me.username = trimmed;
+    const notice = target.uid === me.uid
+      ? `${oldName} 已將自己嘅名稱改為 ${trimmed}`
+      : `${actorName} 已將 ${oldName} 嘅名稱改為 ${trimmed}`;
+    await addDoc(collection(db, 'messages'), {
+      senderUid: me.uid,
+      senderName: actorName,
+      type: 'system',
+      text: notice,
+      mediaUrl: null,
+      storagePath: null,
+      replyToId: null,
+      createdAt: serverTimestamp(),
+      editedAt: null,
+      readBy: {},
+    });
+  } catch (err) {
+    alert(friendlyError(err));
+  }
+}
+document.getElementById('renameSelfBtn').addEventListener('click', () => {
+  closeSettingsMenu();
+  renameUser(me);
+});
+document.getElementById('renamePartnerBtn').addEventListener('click', () => {
+  closeSettingsMenu();
+  const partner = partnerUser();
+  if (!partner) {
+    alert('未搵到對方用戶');
+    return;
+  }
+  renameUser(partner);
+});
+
+document.getElementById('changeBackgroundBtn').addEventListener('click', () => {
+  closeSettingsMenu();
+  document.getElementById('backgroundInput').click();
+});
+document.getElementById('backgroundInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || !me) return;
+  let uploadedPath = null;
+  try {
+    const ext = validateImage(file, 5 * 1024 * 1024);
+    uploadedPath = `backgrounds/${me.uid}/background-${Date.now()}.${ext}`;
+    const storageRef = ref(storage, uploadedPath);
+    await uploadBytes(storageRef, file, { contentType: file.type });
+    const backgroundUrl = await getDownloadURL(storageRef);
+    const oldPath = me.backgroundPath;
+    await updateDoc(doc(db, 'members', me.uid), { backgroundUrl, backgroundPath: uploadedPath });
+    me.backgroundUrl = backgroundUrl;
+    me.backgroundPath = uploadedPath;
+    applyBackground();
+    if (oldPath && oldPath !== uploadedPath) deleteObject(ref(storage, oldPath)).catch(() => {});
+  } catch (err) {
+    if (uploadedPath) deleteObject(ref(storage, uploadedPath)).catch(() => {});
+    alert(friendlyError(err));
+  }
+});
+document.getElementById('resetBackgroundBtn').addEventListener('click', async () => {
+  closeSettingsMenu();
+  if (!me || !me.backgroundUrl) return;
+  const oldPath = me.backgroundPath;
+  try {
+    await updateDoc(doc(db, 'members', me.uid), { backgroundUrl: null, backgroundPath: null });
+    me.backgroundUrl = null;
+    me.backgroundPath = null;
+    applyBackground();
+    if (oldPath) deleteObject(ref(storage, oldPath)).catch(() => {});
+  } catch (err) {
     alert(friendlyError(err));
   }
 });
@@ -423,12 +541,19 @@ function quoteSnippet(msg) {
 }
 
 function buildRow(msg, showTime) {
+  if (msg.type === 'system') {
+    const notice = document.createElement('div');
+    notice.className = 'system-notice';
+    const span = document.createElement('span');
+    span.textContent = msg.text;
+    notice.appendChild(span);
+    return notice;
+  }
   const own = msg.senderUid === me.uid;
   const row = document.createElement('div');
   row.className = 'msg-row' + (own ? ' own' : '');
   row.dataset.id = msg.id;
 
-  if (!own) row.appendChild(avatarEl(usersById.get(msg.senderUid), 'avatar'));
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
@@ -488,7 +613,8 @@ function buildRow(msg, showTime) {
     const read = isReadByOther(msg);
     const r = document.createElement('span');
     r.className = 'read' + (read ? ' read-done' : '');
-    r.textContent = read ? '已讀' : '未讀';
+    r.textContent = read ? '✓✓' : '✓';
+    r.title = read ? '已讀' : '未讀';
     meta.appendChild(r);
   }
   bubble.appendChild(meta);
@@ -826,6 +952,8 @@ async function handleAuthUser(user) {
       role: profile.role,
       avatarUrl: profile.avatarUrl || null,
       avatarPath: profile.avatarPath || null,
+      backgroundUrl: profile.backgroundUrl || null,
+      backgroundPath: profile.backgroundPath || null,
       lastSeenAt: profile.lastSeenAt || null,
     };
     document.getElementById('loginError').textContent = '';

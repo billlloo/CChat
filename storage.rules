@@ -1,15 +1,15 @@
 rules_version = '2';
 
-// 重要：publish 之前，將下面兩個 placeholder 換成 Firebase Authentication 入面
+// 只容許 Bill 同 Annb 兩個 Firebase Authentication UID 存取。
 service firebase.storage {
   match /b/{bucket}/o {
     function isAllowedUser() {
       return request.auth != null
-        && request.auth.uid in ['REPLACE_BILL_UID', 'REPLACE_GIRLFRIEND_UID'];
+        && request.auth.uid in ['lMeOwjjF6RWrWYgadm1iQOuYEiW2', 'Gumb0SKIAtSab31eFnhwHO3YV9D3'];
     }
 
     function isAdmin() {
-      return request.auth != null && request.auth.uid == 'REPLACE_BILL_UID';
+      return request.auth != null && request.auth.uid == 'lMeOwjjF6RWrWYgadm1iQOuYEiW2';
     }
 
     function validImage(maxBytes) {
@@ -34,6 +34,17 @@ service firebase.storage {
       allow create: if isAllowedUser()
         && request.auth.uid == uid
         && validImage(2 * 1024 * 1024);
+      allow update: if false;
+      allow delete: if isAllowedUser()
+        && (request.auth.uid == uid || isAdmin());
+    }
+
+    match /backgrounds/{uid}/{fileName} {
+      allow get: if isAllowedUser();
+      allow list: if false;
+      allow create: if isAllowedUser()
+        && request.auth.uid == uid
+        && validImage(5 * 1024 * 1024);
       allow update: if false;
       allow delete: if isAllowedUser()
         && (request.auth.uid == uid || isAdmin());

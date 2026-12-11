@@ -50,30 +50,46 @@ service cloud.firestore {
     }
 
     // members 文件只可以由管理員喺 Firebase Console 建立／刪除／改角色。
-    // 用戶自己只可以更新頭像同最後在線時間。
+    // 兩位成員都可以改自己或對方名稱；頭像、背景同最後在線時間只可以改自己。
     match /members/{uid} {
       allow get, list: if isMember();
       allow create, delete: if false;
-      allow update: if signedIn()
-        && request.auth.uid == uid
-        && isMember()
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['avatarUrl', 'avatarPath', 'lastSeenAt'])
-        && validStorageUrl(request.resource.data.get('avatarUrl', null))
-        && (
-          request.resource.data.get('avatarPath', null) == null
-          || (
-            request.resource.data.avatarPath is string
-            && request.resource.data.avatarPath.matches('avatars/' + uid + '/[^/]+')
+      allow update: if isMember() && (
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username'])
+          && request.resource.data.username is string
+          && request.resource.data.username.size() > 0
+          && request.resource.data.username.size() <= 30
+        )
+        || (
+          request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['avatarUrl', 'avatarPath', 'backgroundUrl', 'backgroundPath', 'lastSeenAt'])
+          && validStorageUrl(request.resource.data.get('avatarUrl', null))
+          && validStorageUrl(request.resource.data.get('backgroundUrl', null))
+          && (
+            request.resource.data.get('avatarPath', null) == null
+            || (
+              request.resource.data.avatarPath is string
+              && request.resource.data.avatarPath.matches('avatars/' + uid + '/[^/]+')
+            )
+          )
+          && (
+            request.resource.data.get('backgroundPath', null) == null
+            || (
+              request.resource.data.backgroundPath is string
+              && request.resource.data.backgroundPath.matches('backgrounds/' + uid + '/[^/]+')
+            )
+          )
+          && (
+            request.resource.data.get('lastSeenAt', null) == null
+            || (
+              request.resource.data.lastSeenAt is timestamp
+              && request.resource.data.lastSeenAt <= request.time
+            )
           )
         )
-        && (
-          request.resource.data.get('lastSeenAt', null) == null
-          || (
-            request.resource.data.lastSeenAt is timestamp
-            && request.resource.data.lastSeenAt <= request.time
-          )
-        );
+      );
     }
 
     match /messages/{messageId} {
@@ -110,6 +126,15 @@ service cloud.firestore {
             && request.resource.data.text.size() <= 2000
             && request.resource.data.mediaUrl == null
             && request.resource.data.storagePath == null
+          )
+          || (
+            request.resource.data.type == 'system'
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 200
+            && request.resource.data.mediaUrl == null
+            && request.resource.data.storagePath == null
+            && request.resource.data.replyToId == null
           )
           || (
             request.resource.data.type == 'image'

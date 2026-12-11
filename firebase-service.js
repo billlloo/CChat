@@ -4,7 +4,7 @@ import { getFirestore } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase
 import { getStorage } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { firebaseConfig, firebaseConfigReady } from './firebase-config.js';
 
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
 export { firebaseConfigReady };
 
 export const app = firebaseConfigReady ? initializeApp(firebaseConfig) : null;

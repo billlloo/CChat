@@ -29,14 +29,24 @@
 
   <div class="wrap" id="chatWrap" style="display:none">
     <header>
-      <button class="avatar-btn" id="myAvatarBtn" title="撳嚟換頭像"><span id="myAvatar"></span></button>
+      <div id="partnerAvatar" title="對方頭像"></div>
       <div class="room">
         <div class="room-name" id="roomName" title="撳嚟改房名">私人 Chatroom</div>
         <div class="presence"><span class="dot" id="presenceDot"></span><span id="presenceText"></span></div>
       </div>
       <button class="icon-btn" id="searchToggleBtn" title="搜尋訊息">🔍</button>
       <a id="adminLink" href="admin.html" style="display:none">後台</a>
-      <button class="logout-btn" id="logoutBtn" type="button">登出</button>
+      <div class="settings-wrap">
+        <button class="settings-btn" id="settingsBtn" type="button" aria-haspopup="true" aria-expanded="false">設定</button>
+        <div class="settings-menu" id="settingsMenu" style="display:none">
+          <button type="button" id="renameSelfBtn">更改自己名稱</button>
+          <button type="button" id="renamePartnerBtn">更改對方名稱</button>
+          <button type="button" id="changeAvatarBtn">更換自己頭像</button>
+          <button type="button" id="changeBackgroundBtn">更改對話背景圖</button>
+          <button type="button" id="resetBackgroundBtn">回復預設背景</button>
+          <button type="button" id="logoutBtn" class="danger">登出</button>
+        </div>
+      </div>
     </header>
 
     <div id="searchBar">
@@ -65,6 +75,7 @@
 
   <input type="file" id="imageInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
   <input type="file" id="avatarInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
+  <input type="file" id="backgroundInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
 
   <!-- 圖片全屏預覽（頁內 lightbox，唔開新分頁） -->
   <div id="imageViewer" style="display:none">
