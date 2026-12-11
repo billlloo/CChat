@@ -18,6 +18,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   writeBatch,
@@ -38,6 +39,13 @@ let unsubscribers = [];
 let heartbeatTimer = null;
 let presenceTimer = null;
 let markingRead = false;
+let oldestDocSnap = null;
+let hasMoreOlder = false;
+let loadingOlder = false;
+let initialMessagesLoaded = false;
+const renderedRows = new Map(); // id -> { el, signature }
+const renderedDays = new Map(); // dayKey -> el
+const readQueue = new Set();
 
 const messages = new Map();
 const authWrap = document.getElementById('authWrap');
@@ -159,6 +167,15 @@ async function heartbeat() {
 
 function enterChat() {
   stopChatListeners();
+  messages.clear();
+  renderedRows.clear();
+  renderedDays.clear();
+  readQueue.clear();
+  list.innerHTML = '';
+  oldestDocSnap = null;
+  hasMoreOlder = false;
+  loadingOlder = false;
+  initialMessagesLoaded = false;
   authWrap.style.display = 'none';
   chatWrap.style.display = 'flex';
   document.getElementById('adminLink').style.display = me.role === 'admin' ? 'inline' : 'none';
@@ -205,13 +222,24 @@ function enterChat() {
 
   const messagesQuery = query(collection(db, 'messages'), orderBy('createdAt', 'desc'), limit(100));
   unsubscribers.push(onSnapshot(messagesQuery, (snap) => {
-    messages.clear();
-    snap.forEach((messageDoc) => {
+    const docs = snap.docs;
+    docs.forEach((messageDoc) => {
       const data = messageDoc.data({ serverTimestamps: 'estimate' });
       messages.set(messageDoc.id, normalizeMessage(messageDoc.id, data));
     });
+    // 刪除即時範圍內已消失嘅訊息；已載入嘅舊訊息保留。
+    snap.docChanges().forEach((change) => {
+      if (change.type === 'removed' && messages.size <= 100) messages.delete(change.doc.id);
+    });
+    if (!initialMessagesLoaded) {
+      initialMessagesLoaded = true;
+      hasMoreOlder = docs.length === 100;
+      oldestDocSnap = docs.length ? docs[docs.length - 1] : null;
+    } else if (!oldestDocSnap && docs.length) {
+      oldestDocSnap = docs[docs.length - 1];
+      hasMoreOlder = docs.length === 100;
+    }
     renderAll();
-    markAsRead();
   }, (err) => {
     document.getElementById('presenceText').textContent = friendlyError(err);
   }));
@@ -243,6 +271,57 @@ function normalizeMessage(id, data) {
 function isReadByOther(msg) {
   return Object.keys(msg.readBy || {}).some((uid) => uid !== me.uid);
 }
+
+async function loadOlderMessages() {
+  if (!me || loadingOlder || !hasMoreOlder || !oldestDocSnap) return false;
+  loadingOlder = true;
+  const prevHeight = list.scrollHeight;
+  const prevTop = list.scrollTop;
+  try {
+    const snap = await getDocs(query(
+      collection(db, 'messages'),
+      orderBy('createdAt', 'desc'),
+      startAfter(oldestDocSnap),
+      limit(100),
+    ));
+    snap.docs.forEach((messageDoc) => {
+      messages.set(messageDoc.id, normalizeMessage(messageDoc.id, messageDoc.data({ serverTimestamps: 'estimate' })));
+    });
+    if (snap.docs.length) oldestDocSnap = snap.docs[snap.docs.length - 1];
+    hasMoreOlder = snap.docs.length === 100;
+    renderAll({ preserveScroll: true });
+    list.scrollTop = prevTop + (list.scrollHeight - prevHeight);
+    return snap.docs.length > 0;
+  } catch {
+    return false;
+  } finally {
+    loadingOlder = false;
+  }
+}
+
+function distanceFromBottom() {
+  return list.scrollHeight - list.scrollTop - list.clientHeight;
+}
+function updateUnreadPill() {
+  const pill = document.getElementById('unreadPill');
+  if (!me) { pill.style.display = 'none'; return; }
+  const count = [...messages.values()].filter((msg) => (
+    msg.type !== 'system' && msg.senderUid !== me.uid && !(msg.readBy && msg.readBy[me.uid])
+  )).length;
+  if (count > 0 && distanceFromBottom() > 160) {
+    pill.textContent = `下面有 ${count} 則未讀訊息 ↓`;
+    pill.style.display = 'block';
+  } else {
+    pill.style.display = 'none';
+  }
+}
+document.getElementById('unreadPill').addEventListener('click', () => {
+  list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+});
+list.addEventListener('scroll', () => {
+  updateUnreadPill();
+  if (list.scrollTop < 80) loadOlderMessages();
+});
 
 // ---------- 圖片全屏預覽（頁內 lightbox） ----------
 function openImageViewer(src) {
@@ -512,26 +591,92 @@ function sortedMessages() {
   ));
 }
 
-function renderAll() {
+function rowSignature(msg, showTime) {
+  const quoted = msg.replyToId ? messages.get(msg.replyToId) : null;
+  return JSON.stringify([
+    msg.senderUid, msg.senderName, msg.type, msg.text, msg.mediaUrl,
+    msg.editedAtMs, msg.replyToId, quoted ? quoted.senderName : '',
+    quoted ? quoteSnippet(quoted) : '', showTime,
+    msg.senderUid === me.uid ? isReadByOther(msg) : '',
+    me.role,
+  ]);
+}
+
+const readObserver = ('IntersectionObserver' in window)
+  ? new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting && document.visibilityState === 'visible') {
+          queueMarkRead(entry.target.dataset.id);
+        }
+      });
+    }, { root: list, threshold: 0.5 })
+  : null;
+
+function renderAll(options = {}) {
   if (!me) return;
-  const wasAtBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  const wasAtBottom = distanceFromBottom() < 80;
   const prevTop = list.scrollTop;
-  list.innerHTML = '';
-  let prev = null;
-  sortedMessages().forEach((msg) => {
-    if (!prev || !sameDay(msg.created_at, prev.created_at)) {
-      const sep = document.createElement('div');
-      sep.className = 'day-sep';
-      const span = document.createElement('span');
-      span.textContent = fmtDay(msg.created_at);
-      sep.appendChild(span);
-      list.appendChild(sep);
+  const sorted = sortedMessages();
+  const wantedIds = new Set(sorted.map((m) => m.id));
+  const wantedDays = new Set();
+
+  // 增量更新：只移除消失嘅、只重砌有變化嘅，其餘 DOM 原封不動。
+  renderedRows.forEach((entry, id) => {
+    if (!wantedIds.has(id)) {
+      if (readObserver) readObserver.unobserve(entry.el);
+      entry.el.remove();
+      renderedRows.delete(id);
     }
-    list.appendChild(buildRow(msg, shouldShowTime(msg, prev)));
+  });
+
+  let cursor = list.firstChild;
+  let prev = null;
+  sorted.forEach((msg) => {
+    if (!prev || !sameDay(msg.created_at, prev.created_at)) {
+      const dayKey = fmtDay(msg.created_at);
+      wantedDays.add(dayKey);
+      let sep = renderedDays.get(dayKey);
+      if (!sep) {
+        sep = document.createElement('div');
+        sep.className = 'day-sep';
+        sep.dataset.day = dayKey;
+        const span = document.createElement('span');
+        span.textContent = dayKey;
+        sep.appendChild(span);
+        renderedDays.set(dayKey, sep);
+      }
+      if (sep !== cursor) list.insertBefore(sep, cursor);
+      cursor = sep.nextSibling;
+    }
+    const showTime = shouldShowTime(msg, prev);
+    const signature = rowSignature(msg, showTime);
+    let entry = renderedRows.get(msg.id);
+    if (!entry || entry.signature !== signature) {
+      const el = buildRow(msg, showTime);
+      el.dataset.id = msg.id;
+      if (entry) {
+        if (readObserver) readObserver.unobserve(entry.el);
+        entry.el.replaceWith(el);
+        if (cursor === entry.el) cursor = el.nextSibling;
+      }
+      entry = { el, signature };
+      renderedRows.set(msg.id, entry);
+      if (readObserver && msg.type !== 'system' && msg.senderUid !== me.uid && !(msg.readBy && msg.readBy[me.uid])) {
+        readObserver.observe(el);
+      }
+    }
+    if (entry.el !== cursor) list.insertBefore(entry.el, cursor);
+    cursor = entry.el.nextSibling;
     prev = msg;
   });
-  if (wasAtBottom) list.scrollTop = list.scrollHeight;
+  renderedDays.forEach((el, dayKey) => {
+    if (!wantedDays.has(dayKey)) { el.remove(); renderedDays.delete(dayKey); }
+  });
+
+  if (options.preserveScroll) list.scrollTop = prevTop;
+  else if (wasAtBottom) list.scrollTop = list.scrollHeight;
   else list.scrollTop = prevTop;
+  updateUnreadPill();
 }
 
 function quoteSnippet(msg) {
@@ -658,28 +803,43 @@ function scrollToMessage(id) {
   bubble.classList.add('flash');
 }
 
+function queueMarkRead(id) {
+  const msg = messages.get(id);
+  if (!me || !msg || msg.type === 'system' || msg.senderUid === me.uid) return;
+  if (msg.readBy && msg.readBy[me.uid]) return;
+  readQueue.add(id);
+  markAsRead();
+}
+
 async function markAsRead() {
-  if (!me || markingRead || document.visibilityState !== 'visible') return;
-  const unread = [...messages.values()].filter((msg) => (
-    msg.senderUid !== me.uid && !(msg.readBy && msg.readBy[me.uid])
-  ));
-  if (unread.length === 0) return;
+  if (!me || markingRead || document.visibilityState !== 'visible' || readQueue.size === 0) return;
+  const ids = [...readQueue].slice(0, 400);
+  ids.forEach((id) => readQueue.delete(id));
   markingRead = true;
   try {
     const batch = writeBatch(db);
-    unread.slice(0, 400).forEach((msg) => {
-      batch.update(doc(db, 'messages', msg.id), { [`readBy.${me.uid}`]: serverTimestamp() });
+    ids.forEach((id) => {
+      batch.update(doc(db, 'messages', id), { [`readBy.${me.uid}`]: serverTimestamp() });
     });
     await batch.commit();
   } catch {
-    // 已讀更新失敗唔好阻住聊天；下次收到 snapshot 或返到前景會再試。
+    ids.forEach((id) => readQueue.add(id));
   } finally {
     markingRead = false;
+    updateUnreadPill();
   }
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     heartbeat();
+    // 返到前景：重新檢查邊啲未讀訊息而家真係喺畫面入面。
+    renderedRows.forEach((entry, id) => {
+      const msg = messages.get(id);
+      if (!msg || msg.senderUid === me.uid || (msg.readBy && msg.readBy[me.uid])) return;
+      const r = entry.el.getBoundingClientRect();
+      const lr = list.getBoundingClientRect();
+      if (r.bottom > lr.top && r.top < lr.bottom) queueMarkRead(id);
+    });
     markAsRead();
   }
 });
@@ -871,9 +1031,14 @@ async function doSearch() {
         snippet.textContent = msg.text;
         item.appendChild(meta);
         item.appendChild(snippet);
-        item.addEventListener('click', () => {
+        item.addEventListener('click', async () => {
+          let guard = 0;
+          while (!messages.has(msg.id) && hasMoreOlder && guard < 20) {
+            guard += 1;
+            if (!await loadOlderMessages()) break;
+          }
           if (messages.has(msg.id)) scrollToMessage(msg.id);
-          else alert('呢則訊息唔喺而家顯示嘅範圍（只載入最近 100 則）');
+          else alert('搵唔到呢則訊息，可能已經刪除');
         });
         res.appendChild(item);
       });
@@ -904,6 +1069,10 @@ document.getElementById('logoutBtn').addEventListener('click', async () => {
   }
   me = null;
   messages.clear();
+  renderedRows.clear();
+  renderedDays.clear();
+  readQueue.clear();
+  list.innerHTML = '';
   usersById.clear();
   cancelReply();
   await signOut(auth).catch(() => {});

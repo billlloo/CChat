@@ -72,6 +72,8 @@
     .bubble.flash { animation: flash 1.2s ease; }
     @keyframes flash { 0%, 100% { box-shadow: 0 1px 1px rgba(0,0,0,.08); } 30% { box-shadow: 0 0 0 3px #00a884; } }
 
+    #unreadPill { position: absolute; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 6; border: none; border-radius: 999px; padding: 8px 14px; background: #00a884; color: #fff; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.22); white-space: nowrap; }
+
     /* 回覆列 */
     #replyBar { display: none; align-items: center; gap: 8px; padding: 7px 14px; background: #f0f2f5; border-top: 1px solid #e0e0e0; font-size: 13px; flex-shrink: 0; }
     #replyBar.open { display: flex; }
