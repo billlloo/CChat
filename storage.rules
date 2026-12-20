@@ -62,6 +62,14 @@ service firebase.storage {
         && (request.auth.uid == uid || isAdmin());
     }
 
+    match /app-icon/{fileName} {
+      allow get: if isAllowedUser();
+      allow list: if false;
+      allow create: if isAdmin() && validImage(2 * 1024 * 1024);
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

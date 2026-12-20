@@ -9,8 +9,8 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'CChat';
   const options = {
     body: data.body || '有新訊息',
-    icon: 'icon.svg',
-    badge: 'icon.svg',
+    icon: data.icon || 'icon.svg',
+    badge: data.icon || 'icon.svg',
     tag: data.messageId || 'cchat-message',
     data: { url: data.url || './' },
   };

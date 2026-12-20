@@ -20,6 +20,8 @@ exports.notifyOnMessage = onDocumentCreated(
   async (event) => {
     const msg = event.data && event.data.data();
     if (!msg || msg.type === 'system' || !msg.senderUid) return;
+    // 只有主對話推播；主題房（side chat）新訊息唔推，靠抽屜未讀 badge。
+    if (msg.roomId && msg.roomId !== 'main') return;
 
     const membersSnap = await db.collection('members').get();
     const recipients = membersSnap.docs.filter((d) => d.id !== msg.senderUid);
@@ -44,11 +46,17 @@ exports.notifyOnMessage = onDocumentCreated(
     const body = msg.type === 'image' ? '📷 圖片'
       : msg.type === 'voice' ? '🎤 語音訊息'
         : String(msg.text || '').slice(0, 120);
+    let iconUrl = '';
+    try {
+      const iconSnap = await db.doc('settings/appIcon').get();
+      if (iconSnap.exists && iconSnap.data().iconUrl) iconUrl = iconSnap.data().iconUrl;
+    } catch { /* 冇自訂圖示就用預設 */ }
     const payload = JSON.stringify({
       title: (msg.senderName || 'CChat') + roomLabel,
       body,
       messageId: event.params.messageId,
       url: './?room=' + encodeURIComponent(msg.roomId || 'main'),
+      icon: iconUrl,
     });
 
     await Promise.all(subs.map(async (subDoc) => {

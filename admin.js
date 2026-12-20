@@ -9,11 +9,15 @@ import {
   limit,
   orderBy,
   query,
+  serverTimestamp,
+  setDoc,
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import {
   deleteObject,
+  getDownloadURL,
   ref,
+  uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { auth, db, storage, firebaseConfigReady } from './firebase-service.js';
 
@@ -156,8 +160,52 @@ if (!firebaseConfigReady) {
       document.getElementById('denied').style.display = 'none';
       document.getElementById('admin').style.display = 'block';
       await loadUsers();
+      await loadAppIcon();
     } catch (err) {
       deny(friendlyError(err));
     }
   });
 }
+
+let currentIconPath = null;
+async function loadAppIcon() {
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'appIcon'));
+    if (snap.exists() && snap.data().iconUrl) {
+      const img = document.getElementById('appIconPreview');
+      img.src = snap.data().iconUrl;
+      img.style.display = 'block';
+      currentIconPath = snap.data().iconPath || null;
+    }
+  } catch { /* 未設定圖示就用預設 */ }
+}
+document.getElementById('appIconBtn').addEventListener('click', async () => {
+  const file = document.getElementById('appIconInput').files[0];
+  const errEl = document.getElementById('appIconError');
+  const okEl = document.getElementById('appIconOk');
+  errEl.textContent = ''; okEl.textContent = '';
+  if (!file) { errEl.textContent = '請先揀一張圖片'; return; }
+  const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[file.type];
+  if (!ext) { errEl.textContent = '只接受 PNG／JPG／WebP'; return; }
+  if (file.size > 2 * 1024 * 1024) { errEl.textContent = '圖片最多 2MB'; return; }
+  const btn = document.getElementById('appIconBtn');
+  btn.disabled = true;
+  try {
+    const path = 'app-icon/icon-' + Date.now() + '.' + ext;
+    const storageRef = ref(storage, path);
+    await uploadBytes(storageRef, file, { contentType: file.type });
+    const iconUrl = await getDownloadURL(storageRef);
+    await setDoc(doc(db, 'settings', 'appIcon'), {
+      iconUrl, iconPath: path, updatedAt: serverTimestamp(), updatedBy: me.uid,
+    });
+    if (currentIconPath && currentIconPath !== path) {
+      deleteObject(ref(storage, currentIconPath)).catch(() => {});
+    }
+    currentIconPath = path;
+    const img = document.getElementById('appIconPreview');
+    img.src = iconUrl; img.style.display = 'block';
+    okEl.textContent = '✓ 圖示已更新。主畫面圖示要刪除再重新加入先會換新圖。';
+  } catch (err) {
+    errEl.textContent = friendlyError(err);
+  } finally { btn.disabled = false; }
+});

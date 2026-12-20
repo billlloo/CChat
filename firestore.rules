@@ -134,6 +134,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // App 圖示：只有 admin 可以寫，兩位成員可讀。
+    match /settings/appIcon {
+      allow get: if isMember();
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['iconUrl', 'iconPath', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['iconUrl', 'iconPath', 'updatedAt', 'updatedBy'])
+        && validStorageUrl(request.resource.data.iconUrl)
+        && request.resource.data.iconUrl != null
+        && request.resource.data.iconPath is string
+        && request.resource.data.iconPath.matches('app-icon/[^/]+')
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
     // 主題房（side chat）。主房係虛擬嘅 'main'，唔入呢個 collection。
     match /rooms/{roomId} {
       allow get, list: if isMember();

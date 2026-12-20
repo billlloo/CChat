@@ -306,6 +306,12 @@ function enterChat() {
     renderPinBar();
     renderAll();
   }, () => {}));
+  unsubscribers.push(onSnapshot(doc(db, 'settings', 'appIcon'), (snap) => {
+    if (snap.exists() && snap.data().iconUrl) {
+      document.getElementById('appleTouchIcon').href = snap.data().iconUrl;
+      document.getElementById('favicon').href = snap.data().iconUrl;
+    }
+  }, () => {}));
   refreshPushSubscription();
 
   heartbeat();
@@ -771,7 +777,8 @@ function shouldShowTime(msg, prevMsg) {
 }
 function textDomains(text) {
   const hosts = new Set();
-  const re = /(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:\/[^\s]*)?/gi;
+  // 只 match 真 hyperlink（http/https/www. 開頭）；純文字提及 domain 名、email 唔算。
+  const re = /(?:https?:\/\/|www\.)([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:\/[^\s]*)?/gi;
   let m;
   while ((m = re.exec(text || '')) !== null) hosts.add(m[1].toLowerCase());
   return hosts;

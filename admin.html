@@ -31,6 +31,16 @@
         <p class="hint">新增／刪除帳號、重設密碼同停用帳號，喺 Firebase Console 嘅 Authentication → Users 做；顯示名同角色喺 Firestore 嘅 <code>members</code> collection 改。呢頁唔會接觸任何密碼。</p>
       </div>
 
+      <div class="card">
+        <h2>App 圖示</h2>
+        <p class="hint">上傳正方形圖片（PNG／JPG／WebP，最多 2MB，建議 512×512）。換咗之後通知圖示同瀏覽器圖示即時跟新圖；已加主畫面嘅圖示唔會即時變，要刪除再重新加入主畫面先換到。</p>
+        <img id="appIconPreview" alt="現有 App 圖示" style="width:72px;height:72px;border-radius:16px;object-fit:cover;display:none">
+        <p><input type="file" id="appIconInput" accept="image/png,image/jpeg,image/webp"></p>
+        <button class="btn" id="appIconBtn" type="button">上傳並更換圖示</button>
+        <p class="error" id="appIconError"></p>
+        <p class="ok" id="appIconOk"></p>
+      </div>
+
       <div class="card danger">
         <h2>危險操作</h2>
         <p class="hint">清走所有對話同聊天圖片，連同已讀狀態一齊刪除，唔可以還原。用戶帳號同頭像唔受影響。</p>
