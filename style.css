@@ -151,3 +151,35 @@
     #backgroundPreview { height: 180px; border-radius: 16px; background: #efeae2; background-size: cover; background-position: center; box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
     #backgroundClose, #resetBackgroundBtn { background: #eef2f3; color: #3b4a54; }
     #changeBackgroundBtn { background: #00a884; color: #fff; }
+
+/* v2.4.0：pin bar、房間列表、錄音列、語音訊息 */
+#pinBar { display: flex; align-items: center; gap: 6px; padding: 7px 12px; background: #fff8e1; border-bottom: 1px solid #f0e2b6; flex-shrink: 0; font-size: 13px; }
+#pinText { flex: 1; min-width: 0; border: none; background: none; text-align: left; font-size: 13px; color: #5d4c00; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
+#pinCount { color: #a08c3a; font-size: 12px; }
+#pinBar button:not(#pinText) { border: none; background: none; font-size: 16px; color: #8a7600; padding: 2px 5px; }
+#roomsDrawer { position: fixed; inset: 0; z-index: 800; background: rgba(17,27,33,.45); }
+#roomsPanel { position: absolute; top: 0; bottom: 0; left: 0; width: min(82vw, 320px); background: #fff; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top, 0px); box-shadow: 4px 0 24px rgba(0,0,0,.2); }
+.rooms-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; font-size: 17px; font-weight: 700; border-bottom: 1px solid #eee; }
+.rooms-head button { border: none; background: none; font-size: 17px; }
+#roomsList { flex: 1; overflow-y: auto; scrollbar-gutter: stable; padding: 6px; }
+.room-item { display: flex; align-items: center; gap: 8px; width: 100%; border: none; background: none; text-align: left; padding: 12px 10px; border-radius: 10px; font-size: 15px; color: #111b21; }
+.room-item:hover { background: #f0f2f5; }
+.room-item.active { background: #e7f8f2; font-weight: 700; }
+.room-item .room-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-item .room-kind { font-size: 11px; color: #8696a0; }
+.unread-badge { background: #25d366; color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 7px; }
+#newRoomBtn { margin: 10px; border: none; border-radius: 999px; padding: 12px; background: #00a884; color: #fff; font-size: 15px; font-weight: 600; }
+#recordBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 700; max-width: 720px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px)); background: #fff; box-shadow: 0 -4px 20px rgba(0,0,0,.15); font-size: 15px; }
+#recordDot { color: #d32f2f; animation: rec-blink 1s infinite; }
+@keyframes rec-blink { 50% { opacity: .25; } }
+#recordHint { flex: 1; color: #667781; font-size: 13px; }
+#recordCancel { border: none; border-radius: 999px; padding: 10px 16px; background: #eef2f3; font-size: 14px; font-weight: 600; }
+#recordSend { border: none; border-radius: 999px; padding: 10px 18px; background: #00a884; color: #fff; font-size: 14px; font-weight: 600; }
+.voice-row { display: flex; align-items: center; gap: 8px; min-width: 180px; }
+.voice-row audio { max-width: 210px; height: 36px; }
+.voice-dur { font-size: 12px; color: #667781; white-space: nowrap; }
+#domainsList { margin-bottom: 12px; }
+.domain-row { display: flex; align-items: center; gap: 8px; padding: 9px 4px; border-bottom: 1px solid #f0f0f0; font-size: 15px; }
+.domain-row span { flex: 1; }
+.domain-row button { border: none; background: #fdecea; color: #c62828; border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+#domainsClose { background: #eef2f3; color: #3b4a54; }

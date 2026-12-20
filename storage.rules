@@ -50,6 +50,18 @@ service firebase.storage {
         && (request.auth.uid == uid || isAdmin());
     }
 
+    match /voice/{uid}/{fileName} {
+      allow get: if isAllowedUser();
+      allow list: if false;
+      allow create: if isAllowedUser()
+        && request.auth.uid == uid
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('audio/(mp4|x-m4a|mpeg|ogg|webm|aac)');
+      allow update: if false;
+      allow delete: if isAllowedUser()
+        && (request.auth.uid == uid || isAdmin());
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

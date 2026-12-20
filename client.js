@@ -21,6 +21,7 @@ import {
   startAfter,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import {
@@ -44,6 +45,14 @@ let hasMoreOlder = false;
 let loadingOlder = false;
 let initialMessagesLoaded = false;
 const renderedRows = new Map(); // id -> { el, signature }
+// v2.4.0 房間狀態：currentView = {kind:'main'} | {kind:'room',id} | {kind:'domain',domain}
+let currentView = { kind: 'main' };
+let topicRooms = new Map(); // id -> {id,name}
+let domainList = ['instagram.com', 'threads.net'];
+let pinnedIds = [];
+let pinnedMessages = new Map();
+let pinIndex = 0;
+const VAPID_PUBLIC_KEY = 'BI44iZDs4vm-guu8hX38Ktp6Z08low5AaAOF9MWt2C0IZ0H321hznePxKnChmojp4lhZihBX5WIoTXiTS-xSagY';
 const renderedDays = new Map(); // dayKey -> el
 const readQueue = new Set();
 
@@ -139,7 +148,7 @@ function stopChatListeners() {
 function setRoomName(nextRoomName) {
   if (!nextRoomName || typeof nextRoomName !== 'string') return;
   roomName = nextRoomName;
-  document.getElementById('roomName').textContent = roomName;
+  updateHeaderTitle();
   document.title = roomName;
   const authTitle = document.getElementById('authTitle');
   if (authTitle) authTitle.textContent = roomName;
@@ -176,6 +185,12 @@ function enterChat() {
   hasMoreOlder = false;
   loadingOlder = false;
   initialMessagesLoaded = false;
+  topicRooms = new Map();
+  pinnedIds = [];
+  pinnedMessages = new Map();
+  pinIndex = 0;
+  const roomParam = new URLSearchParams(location.search).get('room');
+  currentView = roomParam && roomParam !== 'main' ? { kind: 'room', id: roomParam } : { kind: 'main' };
   authWrap.style.display = 'none';
   chatWrap.style.display = 'flex';
   document.getElementById('adminLink').style.display = me.role === 'admin' ? 'inline' : 'none';
@@ -220,7 +235,7 @@ function enterChat() {
     document.getElementById('presenceText').textContent = friendlyError(err);
   }));
 
-  const messagesQuery = query(collection(db, 'messages'), orderBy('createdAt', 'desc'), limit(100));
+  const messagesQuery = query(collection(db, 'messages'), orderBy('createdAt', 'desc'), limit(200));
   unsubscribers.push(onSnapshot(messagesQuery, (snap) => {
     const docs = snap.docs;
     docs.forEach((messageDoc) => {
@@ -229,20 +244,43 @@ function enterChat() {
     });
     // 刪除即時範圍內已消失嘅訊息；已載入嘅舊訊息保留。
     snap.docChanges().forEach((change) => {
-      if (change.type === 'removed' && messages.size <= 100) messages.delete(change.doc.id);
+      if (change.type === 'removed' && messages.size <= 200) messages.delete(change.doc.id);
     });
     if (!initialMessagesLoaded) {
       initialMessagesLoaded = true;
-      hasMoreOlder = docs.length === 100;
+      hasMoreOlder = docs.length === 200;
       oldestDocSnap = docs.length ? docs[docs.length - 1] : null;
     } else if (!oldestDocSnap && docs.length) {
       oldestDocSnap = docs[docs.length - 1];
-      hasMoreOlder = docs.length === 100;
+      hasMoreOlder = docs.length === 200;
     }
     renderAll();
   }, (err) => {
     document.getElementById('presenceText').textContent = friendlyError(err);
   }));
+
+  unsubscribers.push(onSnapshot(collection(db, 'rooms'), (snap) => {
+    topicRooms = new Map();
+    snap.forEach((d) => topicRooms.set(d.id, { id: d.id, name: d.data().name || '主題房' }));
+    if (currentView.kind === 'room' && !topicRooms.has(currentView.id)) currentView = { kind: 'main' };
+    updateHeaderTitle();
+    renderRoomList();
+    renderAll();
+  }, () => {}));
+  unsubscribers.push(onSnapshot(doc(db, 'settings', 'domains'), (snap) => {
+    if (snap.exists() && Array.isArray(snap.data().domains)) domainList = snap.data().domains;
+    renderRoomList();
+    renderDomainsPanel();
+    renderAll();
+  }, () => {}));
+  unsubscribers.push(onSnapshot(doc(db, 'settings', 'pins'), async (snap) => {
+    pinnedIds = snap.exists() && Array.isArray(snap.data().messageIds) ? snap.data().messageIds.slice(0, 3) : [];
+    pinIndex = Math.min(pinIndex, Math.max(0, pinnedIds.length - 1));
+    await refreshPinnedMessages();
+    renderPinBar();
+    renderAll();
+  }, () => {}));
+  refreshPushSubscription();
 
   heartbeat();
   heartbeatTimer = setInterval(heartbeat, 30000);
@@ -261,6 +299,8 @@ function normalizeMessage(id, data) {
     mediaUrl: data.mediaUrl || null,
     storagePath: data.storagePath || null,
     replyToId: data.replyToId || null,
+    roomId: data.roomId || 'main',
+    durationSec: typeof data.durationSec === 'number' ? data.durationSec : null,
     createdAtMs,
     created_at: new Date(createdAtMs).toISOString(),
     editedAtMs,
@@ -306,7 +346,8 @@ function updateUnreadPill() {
   const pill = document.getElementById('unreadPill');
   if (!me) { pill.style.display = 'none'; return; }
   const count = [...messages.values()].filter((msg) => (
-    msg.type !== 'system' && msg.senderUid !== me.uid && !(msg.readBy && msg.readBy[me.uid])
+    msgInView(msg, currentView)
+    && msg.type !== 'system' && msg.senderUid !== me.uid && !(msg.readBy && msg.readBy[me.uid])
   )).length;
   if (count > 0 && distanceFromBottom() > 160) {
     pill.textContent = `下面有 ${count} 則未讀訊息 ↓`;
@@ -527,6 +568,8 @@ async function renameUser(target, next) {
       mediaUrl: null,
       storagePath: null,
       replyToId: null,
+      roomId: 'main',
+      durationSec: null,
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
@@ -641,6 +684,20 @@ document.getElementById('resetBackgroundBtn').addEventListener('click', async ()
 // ---------- 房名 ----------
 document.getElementById('roomName').addEventListener('click', async () => {
   if (!me) return;
+  if (currentView.kind === 'domain') { showAlert('呢間係 domain 虛擬房，唔使改名'); return; }
+  if (currentView.kind === 'room') {
+    const room = topicRooms.get(currentView.id);
+    const nextRoom = await showPrompt('改主題房名做咩？', room ? room.name : '');
+    if (nextRoom === null) return;
+    const trimmedRoom = nextRoom.trim();
+    if (!trimmedRoom || trimmedRoom.length > 50) { showAlert('房名要 1 至 50 個字'); return; }
+    try {
+      await updateDoc(doc(db, 'rooms', currentView.id), {
+        name: trimmedRoom, updatedAt: serverTimestamp(), updatedBy: me.uid,
+      });
+    } catch (err) { showAlert(friendlyError(err)); }
+    return;
+  }
   const next = await showPrompt('改房名做咩？', roomName);
   if (next === null) return;
   const trimmed = next.trim();
@@ -664,6 +721,11 @@ document.getElementById('roomName').addEventListener('click', async () => {
 function fmtTime(iso) {
   return new Date(iso).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' });
 }
+function fmtDuration(sec) {
+  const m = Math.floor(sec / 60);
+  const r = Math.round(sec % 60);
+  return m + ':' + String(r).padStart(2, '0');
+}
 function fmtDay(iso) {
   return new Date(iso).toLocaleDateString('zh-HK', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
 }
@@ -679,8 +741,39 @@ function shouldShowTime(msg, prevMsg) {
   if (!sameDay(msg.created_at, prevMsg.created_at)) return true;
   return msg.createdAtMs - prevMsg.createdAtMs >= 60000;
 }
+function textDomains(text) {
+  const hosts = new Set();
+  const re = /(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:\/[^\s]*)?/gi;
+  let m;
+  while ((m = re.exec(text || '')) !== null) hosts.add(m[1].toLowerCase());
+  return hosts;
+}
+function msgMatchesDomain(msg, domain) {
+  if (msg.type !== 'text') return false;
+  for (const host of textDomains(msg.text)) {
+    if (host === domain || host.endsWith('.' + domain)) return true;
+  }
+  return false;
+}
+function msgInView(msg, view) {
+  if (view.kind === 'main') return (msg.roomId || 'main') === 'main';
+  if (view.kind === 'room') return msg.roomId === view.id;
+  return msgMatchesDomain(msg, view.domain);
+}
+function viewTitle(view) {
+  if (view.kind === 'main') return roomName;
+  if (view.kind === 'room') { const r = topicRooms.get(view.id); return r ? r.name : '主題房'; }
+  return '🔗 ' + view.domain;
+}
+function updateHeaderTitle() {
+  document.getElementById('roomName').textContent = viewTitle(currentView);
+  document.title = roomName;
+}
+function targetRoomId() {
+  return currentView.kind === 'room' ? currentView.id : 'main';
+}
 function sortedMessages() {
-  return [...messages.values()].sort((a, b) => (
+  return [...messages.values()].filter((msg) => msgInView(msg, currentView)).sort((a, b) => (
     a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)
   ));
 }
@@ -692,7 +785,7 @@ function rowSignature(msg, showTime) {
     msg.editedAtMs, msg.replyToId, quoted ? quoted.senderName : '',
     quoted ? quoteSnippet(quoted) : '', showTime,
     msg.senderUid === me.uid ? isReadByOther(msg) : '',
-    me.role,
+    me.role, pinnedIds.includes(msg.id), msg.durationSec,
   ]);
 }
 
@@ -776,6 +869,7 @@ function renderAll(options = {}) {
 function quoteSnippet(msg) {
   if (!msg) return '原訊息';
   if (msg.type === 'image') return '圖片';
+  if (msg.type === 'voice') return '🎤 語音訊息';
   return msg.text.length > 40 ? msg.text.slice(0, 40) + '…' : msg.text;
 }
 
@@ -828,6 +922,19 @@ function buildRow(msg, showTime) {
     img.loading = 'lazy';
     img.addEventListener('click', () => openImageViewer(msg.mediaUrl));
     bubble.appendChild(img);
+  } else if (msg.type === 'voice' && msg.mediaUrl) {
+    const vr = document.createElement('div');
+    vr.className = 'voice-row';
+    const audio = document.createElement('audio');
+    audio.controls = true;
+    audio.preload = 'metadata';
+    audio.src = msg.mediaUrl;
+    vr.appendChild(audio);
+    const dur = document.createElement('span');
+    dur.className = 'voice-dur';
+    dur.textContent = msg.durationSec ? fmtDuration(msg.durationSec) : '';
+    vr.appendChild(dur);
+    bubble.appendChild(vr);
   } else {
     const text = document.createElement('div');
     text.className = 'text';
@@ -865,6 +972,11 @@ function buildRow(msg, showTime) {
   replyBtn.textContent = '回覆';
   replyBtn.addEventListener('click', (e) => { e.stopPropagation(); setReply(msg); });
   actions.appendChild(replyBtn);
+  const pinBtn = document.createElement('button');
+  pinBtn.type = 'button';
+  pinBtn.textContent = pinnedIds.includes(msg.id) ? '取消置頂' : '📌 置頂';
+  pinBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePin(msg); });
+  actions.appendChild(pinBtn);
 
   if (own && msg.type === 'text') {
     const editBtn = document.createElement('button');
@@ -973,6 +1085,12 @@ async function deleteMessage(msg) {
   if (!await showConfirm('確定刪除呢則訊息？')) return;
   try {
     await deleteDoc(doc(db, 'messages', msg.id));
+    if (pinnedIds.includes(msg.id)) {
+      await setDoc(doc(db, 'settings', 'pins'), {
+        messageIds: pinnedIds.filter((id) => id !== msg.id),
+        updatedAt: serverTimestamp(), updatedBy: me.uid,
+      }).catch(() => {});
+    }
     if (replyTo && replyTo.id === msg.id) cancelReply();
     if (msg.storagePath) {
       deleteObject(ref(storage, msg.storagePath)).catch(() => {});
@@ -1002,10 +1120,15 @@ async function sendText() {
       mediaUrl: null,
       storagePath: null,
       replyToId,
+      roomId: targetRoomId(),
+      durationSec: null,
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
     });
+    if (currentView.kind === 'domain' && !msgMatchesDomain({ type: 'text', text }, currentView.domain)) {
+      showAlert('訊息已傳去主房。因為冇含 ' + currentView.domain + ' 嘅 link，唔會出現喺呢間虛擬房。');
+    }
   } catch (err) {
     form.value = text;
     showAlert(friendlyError(err));
@@ -1061,6 +1184,8 @@ document.getElementById('imageInput').addEventListener('change', async (e) => {
       mediaUrl,
       storagePath,
       replyToId: replyTo ? replyTo.id : null,
+      roomId: targetRoomId(),
+      durationSec: null,
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
@@ -1108,7 +1233,7 @@ async function doSearch() {
     const results = [];
     snap.forEach((messageDoc) => {
       const msg = normalizeMessage(messageDoc.id, messageDoc.data({ serverTimestamps: 'estimate' }));
-      if (msg.type === 'text' && msg.text.toLowerCase().includes(q)) results.push(msg);
+      if (msg.type === 'text' && msgInView(msg, currentView) && msg.text.toLowerCase().includes(q)) results.push(msg);
     });
 
     res.innerHTML = '';
@@ -1240,3 +1365,375 @@ if (firebaseConfigReady) {
     loginBtn.textContent = '登入';
   });
 }
+
+// ---------- v2.4.0：房間列表／主題房／domain 虛擬房 ----------
+function unreadCountFor(view) {
+  if (!me) return 0;
+  return [...messages.values()].filter((msg) => (
+    msgInView(msg, view) && msg.type !== 'system'
+    && msg.senderUid !== me.uid && !(msg.readBy && msg.readBy[me.uid])
+  )).length;
+}
+function renderRoomList() {
+  const holder = document.getElementById('roomsList');
+  if (!holder) return;
+  holder.innerHTML = '';
+  const addItem = (view, label, kind) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'room-item' + (JSON.stringify(view) === JSON.stringify(currentView) ? ' active' : '');
+    const lab = document.createElement('span');
+    lab.className = 'room-label';
+    lab.textContent = label;
+    btn.appendChild(lab);
+    const k = document.createElement('span');
+    k.className = 'room-kind';
+    k.textContent = kind;
+    btn.appendChild(k);
+    const unread = unreadCountFor(view);
+    if (unread > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'unread-badge';
+      badge.textContent = String(unread);
+      btn.appendChild(badge);
+    }
+    btn.addEventListener('click', () => switchView(view));
+    holder.appendChild(btn);
+  };
+  addItem({ kind: 'main' }, roomName, '主房');
+  [...topicRooms.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-HK'))
+    .forEach((room) => addItem({ kind: 'room', id: room.id }, room.name, '主題房'));
+  domainList.forEach((domain) => addItem({ kind: 'domain', domain }, '🔗 ' + domain, '虛擬房'));
+}
+async function ensureViewLoaded() {
+  // 房入面載入咗嘅訊息太少就向舊方向掃描載入（虛擬房同主題房都適用，包括舊訊息）。
+  let guard = 0;
+  while (sortedMessages().length < 50 && hasMoreOlder && guard < 20) {
+    guard += 1;
+    if (!await loadOlderMessages()) break;
+  }
+}
+function switchView(view) {
+  currentView = view;
+  cancelReply();
+  closeSearch();
+  document.getElementById('roomsDrawer').style.display = 'none';
+  updateHeaderTitle();
+  renderRoomList();
+  renderAll();
+  list.scrollTop = list.scrollHeight;
+  ensureViewLoaded().then(() => { renderAll(); list.scrollTop = list.scrollHeight; });
+}
+document.getElementById('roomsBtn').addEventListener('click', () => {
+  renderRoomList();
+  document.getElementById('roomsDrawer').style.display = 'block';
+});
+document.getElementById('roomsClose').addEventListener('click', () => {
+  document.getElementById('roomsDrawer').style.display = 'none';
+});
+document.getElementById('roomsDrawer').addEventListener('click', (e) => {
+  if (e.target.id === 'roomsDrawer') e.target.style.display = 'none';
+});
+document.getElementById('newRoomBtn').addEventListener('click', async () => {
+  if (!me) return;
+  const name = await showPrompt('新主題房叫咩名？', '');
+  if (name === null) return;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 50) { showAlert('房名要 1 至 50 個字'); return; }
+  try {
+    const roomRef = await addDoc(collection(db, 'rooms'), {
+      name: trimmed,
+      createdAt: serverTimestamp(),
+      createdBy: me.uid,
+      updatedAt: serverTimestamp(),
+      updatedBy: me.uid,
+    });
+    switchView({ kind: 'room', id: roomRef.id });
+  } catch (err) { showAlert(friendlyError(err)); }
+});
+
+// ---------- v2.4.0：Domain 歸組設定 ----------
+function renderDomainsPanel() {
+  const holder = document.getElementById('domainsList');
+  if (!holder) return;
+  holder.innerHTML = '';
+  domainList.forEach((domain) => {
+    const row = document.createElement('div');
+    row.className = 'domain-row';
+    const label = document.createElement('span');
+    label.textContent = domain;
+    row.appendChild(label);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = '移除';
+    del.addEventListener('click', () => saveDomainList(domainList.filter((d) => d !== domain)));
+    row.appendChild(del);
+    holder.appendChild(row);
+  });
+}
+async function saveDomainList(next) {
+  try {
+    await setDoc(doc(db, 'settings', 'domains'), {
+      domains: next, updatedAt: serverTimestamp(), updatedBy: me.uid,
+    });
+    const status = document.getElementById('domainsStatus');
+    status.textContent = '✓ 已儲存，虛擬房即時更新（包括舊訊息）';
+    status.style.display = 'block';
+  } catch (err) { showAlert(friendlyError(err)); }
+}
+document.getElementById('domainsBtn').addEventListener('click', () => {
+  closeSettingsMenu();
+  document.getElementById('domainsStatus').style.display = 'none';
+  renderDomainsPanel();
+  document.getElementById('domainsOverlay').style.display = 'flex';
+});
+document.getElementById('domainsClose').addEventListener('click', () => {
+  document.getElementById('domainsOverlay').style.display = 'none';
+});
+document.getElementById('domainsOverlay').addEventListener('click', (e) => {
+  if (e.target.id === 'domainsOverlay') e.target.style.display = 'none';
+});
+document.getElementById('domainAdd').addEventListener('click', () => {
+  const raw = document.getElementById('domainInput').value.trim().toLowerCase()
+    .replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(raw)) { showAlert('Domain 格式唔啱，例如 youtube.com'); return; }
+  if (domainList.includes(raw)) { showAlert('呢個 domain 已經喺清單入面'); return; }
+  if (domainList.length >= 20) { showAlert('最多 20 個 domain'); return; }
+  document.getElementById('domainInput').value = '';
+  saveDomainList([...domainList, raw]);
+});
+
+// ---------- v2.4.0：Pin（全局上限 3 條，兩邊同步） ----------
+async function refreshPinnedMessages() {
+  const next = new Map();
+  for (const id of pinnedIds) {
+    if (messages.has(id)) { next.set(id, messages.get(id)); continue; }
+    try {
+      const snap = await getDoc(doc(db, 'messages', id));
+      if (snap.exists()) next.set(id, normalizeMessage(id, snap.data({ serverTimestamps: 'estimate' })));
+    } catch { /* 讀唔到就當已刪除顯示 */ }
+  }
+  pinnedMessages = next;
+}
+function pinSnippet(msg) {
+  if (!msg) return '（訊息已刪除）';
+  if (msg.type === 'image') return msg.senderName + '：圖片';
+  if (msg.type === 'voice') return msg.senderName + '：🎤 語音訊息';
+  return msg.senderName + '：' + msg.text;
+}
+function renderPinBar() {
+  const bar = document.getElementById('pinBar');
+  if (!pinnedIds.length) { bar.style.display = 'none'; return; }
+  bar.style.display = 'flex';
+  const msg = pinnedMessages.get(pinnedIds[pinIndex]);
+  document.getElementById('pinText').textContent = pinSnippet(msg);
+  document.getElementById('pinCount').textContent = (pinIndex + 1) + '/' + pinnedIds.length;
+  document.getElementById('pinPrev').style.display = pinnedIds.length > 1 ? '' : 'none';
+  document.getElementById('pinNext').style.display = pinnedIds.length > 1 ? '' : 'none';
+}
+async function savePins(next) {
+  await setDoc(doc(db, 'settings', 'pins'), {
+    messageIds: next, updatedAt: serverTimestamp(), updatedBy: me.uid,
+  });
+}
+async function togglePin(msg) {
+  if (!me) return;
+  try {
+    if (pinnedIds.includes(msg.id)) {
+      await savePins(pinnedIds.filter((id) => id !== msg.id));
+    } else if (pinnedIds.length >= 3) {
+      showAlert('最多 pin 3 條，請先取消置頂一條');
+    } else {
+      await savePins([...pinnedIds, msg.id]);
+    }
+  } catch (err) { showAlert(friendlyError(err)); }
+}
+document.getElementById('pinPrev').addEventListener('click', () => {
+  pinIndex = (pinIndex - 1 + pinnedIds.length) % pinnedIds.length;
+  renderPinBar();
+});
+document.getElementById('pinNext').addEventListener('click', () => {
+  pinIndex = (pinIndex + 1) % pinnedIds.length;
+  renderPinBar();
+});
+document.getElementById('pinRemove').addEventListener('click', async () => {
+  const id = pinnedIds[pinIndex];
+  if (!id || !me) return;
+  try { await savePins(pinnedIds.filter((x) => x !== id)); } catch (err) { showAlert(friendlyError(err)); }
+});
+document.getElementById('pinText').addEventListener('click', async () => {
+  const id = pinnedIds[pinIndex];
+  const msg = pinnedMessages.get(id);
+  if (!msg) { showAlert('呢則訊息已經刪除'); return; }
+  const view = (msg.roomId || 'main') === 'main' ? { kind: 'main' } : { kind: 'room', id: msg.roomId };
+  if (JSON.stringify(view) !== JSON.stringify(currentView)) switchView(view);
+  let guard = 0;
+  while (!messages.has(id) && hasMoreOlder && guard < 20) {
+    guard += 1;
+    if (!await loadOlderMessages()) break;
+  }
+  if (messages.has(id)) { renderAll(); scrollToMessage(id); }
+  else showAlert('搵唔到呢則訊息，可能已經刪除');
+});
+
+// ---------- v2.4.0：語音訊息 ----------
+let mediaRecorder = null;
+let recordChunks = [];
+let recordStartedAt = 0;
+let recordTimer = null;
+let recordCancelled = false;
+function pickAudioMime() {
+  const candidates = [
+    ['audio/mp4', 'm4a'],
+    ['audio/x-m4a', 'm4a'],
+    ['audio/webm;codecs=opus', 'webm'],
+    ['audio/webm', 'webm'],
+    ['audio/ogg;codecs=opus', 'ogg'],
+  ];
+  for (const [mime, ext] of candidates) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(mime)) return { mime, ext };
+  }
+  return { mime: '', ext: 'm4a' };
+}
+function stopRecordingUI() {
+  document.getElementById('recordBar').style.display = 'none';
+  if (recordTimer) clearInterval(recordTimer);
+  recordTimer = null;
+}
+document.getElementById('voiceBtn').addEventListener('click', async () => {
+  if (!me) return;
+  if (!navigator.mediaDevices || !window.MediaRecorder) {
+    showAlert('呢個瀏覽器唔支援錄音');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const { mime } = pickAudioMime();
+    mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    recordChunks = [];
+    recordCancelled = false;
+    mediaRecorder.addEventListener('dataavailable', (e) => { if (e.data.size) recordChunks.push(e.data); });
+    mediaRecorder.addEventListener('stop', async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const durationSec = Math.max(1, Math.min(120, Math.round((Date.now() - recordStartedAt) / 1000)));
+      stopRecordingUI();
+      if (recordCancelled || !recordChunks.length) return;
+      const { ext } = pickAudioMime();
+      const blobType = (mediaRecorder.mimeType || 'audio/mp4').split(';')[0];
+      const blob = new Blob(recordChunks, { type: blobType });
+      if (blob.size > 10 * 1024 * 1024) { showAlert('錄音檔案太大'); return; }
+      let storagePath = null;
+      try {
+        const messageRef = doc(collection(db, 'messages'));
+        storagePath = 'voice/' + me.uid + '/' + messageRef.id + '.' + ext;
+        const storageRef = ref(storage, storagePath);
+        await uploadBytes(storageRef, blob, { contentType: blobType });
+        const mediaUrl = await getDownloadURL(storageRef);
+        await setDoc(messageRef, {
+          senderUid: me.uid,
+          senderName: me.username,
+          type: 'voice',
+          text: '',
+          mediaUrl,
+          storagePath,
+          replyToId: replyTo ? replyTo.id : null,
+          roomId: targetRoomId(),
+          durationSec,
+          createdAt: serverTimestamp(),
+          editedAt: null,
+          readBy: {},
+        });
+        cancelReply();
+      } catch (err) {
+        if (storagePath) deleteObject(ref(storage, storagePath)).catch(() => {});
+        showAlert(friendlyError(err));
+      }
+    });
+    mediaRecorder.start();
+    recordStartedAt = Date.now();
+    document.getElementById('recordTime').textContent = '0:00';
+    document.getElementById('recordBar').style.display = 'flex';
+    recordTimer = setInterval(() => {
+      const sec = Math.floor((Date.now() - recordStartedAt) / 1000);
+      document.getElementById('recordTime').textContent = fmtDuration(sec);
+      if (sec >= 120 && mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+    }, 250);
+  } catch {
+    showAlert('開唔到咪高峰，請檢查瀏覽器權限');
+  }
+});
+document.getElementById('recordCancel').addEventListener('click', () => {
+  recordCancelled = true;
+  if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+  else stopRecordingUI();
+});
+document.getElementById('recordSend').addEventListener('click', () => {
+  if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+});
+
+// ---------- v2.4.0：Web Push 通知 ----------
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+function endpointDocId(uid, endpoint) {
+  let h = 0;
+  for (const c of endpoint) h = ((h * 31) + c.charCodeAt(0)) >>> 0;
+  return uid + '_' + h.toString(16);
+}
+async function savePushSubscription(subscription) {
+  const json = subscription.toJSON();
+  await setDoc(doc(db, 'pushSubscriptions', endpointDocId(me.uid, json.endpoint)), {
+    uid: me.uid,
+    endpoint: json.endpoint,
+    keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+    userAgent: navigator.userAgent.slice(0, 512),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+}
+async function subscribePush() {
+  const registration = await navigator.serviceWorker.register('sw.js', { scope: './' });
+  await navigator.serviceWorker.ready;
+  let subscription = await registration.pushManager.getSubscription();
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+    });
+  }
+  await savePushSubscription(subscription);
+  return subscription;
+}
+async function refreshPushSubscription() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    await subscribePush();
+  } catch { /* 背景刷新失敗唔打擾用戶 */ }
+}
+document.getElementById('notifyBtn').addEventListener('click', async () => {
+  closeSettingsMenu();
+  if (!me) return;
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    showAlert(isIOS && !standalone
+      ? 'iPhone 要先用 Safari「分享 → 加入主畫面」，再由主畫面圖示開 CChat，先開到通知。'
+      : '呢個瀏覽器唔支援 Web Push 通知。');
+    return;
+  }
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      showAlert('通知權限未允許，請喺瀏覽器／系統設定入面允許 CChat 通知。');
+      return;
+    }
+    await subscribePush();
+    showAlert('✓ 通知已開啟。對方 send 訊息而你冇開住 CChat 嗰陣，會收到通知。');
+  } catch (err) {
+    showAlert('開啟通知失敗：' + friendlyError(err));
+  }
+});

@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>私人 Chatroom</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#00a884">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="CChat">
+  <link rel="apple-touch-icon" href="icon.svg">
 </head>
 <body>
   <div class="wrap" id="authWrap" style="display:none">
@@ -29,6 +36,7 @@
 
   <div class="wrap" id="chatWrap" style="display:none">
     <header>
+      <button class="icon-btn" id="roomsBtn" title="房間列表">☰</button>
       <div id="partnerAvatar" title="對方頭像"></div>
       <div class="room">
         <div class="room-name" id="roomName" title="撳嚟改房名">私人 Chatroom</div>
@@ -42,10 +50,21 @@
           <button type="button" id="renameBtn">更改名稱</button>
           <button type="button" id="myAvatarBtn">J下自己個樣</button>
           <button type="button" id="backgroundBtn">對話背景</button>
+          <button type="button" id="notifyBtn">開啟通知</button>
+          <button type="button" id="domainsBtn">Domain 歸組設定</button>
           <button type="button" id="logoutBtn" class="danger">登出</button>
         </div>
       </div>
     </header>
+
+    <div id="pinBar" style="display:none">
+      <span id="pinIcon">📌</span>
+      <button type="button" id="pinText"></button>
+      <span id="pinCount"></span>
+      <button type="button" id="pinPrev" title="上一條">‹</button>
+      <button type="button" id="pinNext" title="下一條">›</button>
+      <button type="button" id="pinRemove" title="取消置頂">✕</button>
+    </div>
 
     <div id="searchBar">
       <input id="searchInput" placeholder="搜尋舊訊息..." autocomplete="off">
@@ -67,8 +86,35 @@
     <div id="inputBar">
       <button class="icon-btn" id="emojiBtn" title="表情">😊</button>
       <button class="icon-btn" id="imageBtn" title="傳相">📷</button>
+      <button class="icon-btn" id="voiceBtn" title="語音訊息">🎤</button>
       <input id="input" autocomplete="off" placeholder="打啲嘢...">
       <button class="send-btn" id="sendBtn" title="傳送">➤</button>
+    </div>
+  </div>
+
+  <div id="recordBar" style="display:none">
+    <span id="recordDot">●</span><span id="recordTime">0:00</span>
+    <span id="recordHint">錄音緊…最長 2 分鐘</span>
+    <button type="button" id="recordCancel">取消</button>
+    <button type="button" id="recordSend">傳送</button>
+  </div>
+
+  <div id="roomsDrawer" style="display:none">
+    <div id="roomsPanel">
+      <div class="rooms-head"><span>房間</span><button type="button" id="roomsClose">✕</button></div>
+      <div id="roomsList"></div>
+      <button type="button" id="newRoomBtn">＋ 開新主題房</button>
+    </div>
+  </div>
+
+  <div id="domainsOverlay" class="panel-overlay" style="display:none">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-title">Domain 歸組設定</div>
+      <div class="modal-message">清單入面嘅 domain，含該 link 嘅訊息會自動出現喺對應虛擬房（包括舊訊息，唔會搬走原訊息）。兩邊共用同一清單。</div>
+      <div id="domainsList"></div>
+      <div class="field-row"><input id="domainInput" placeholder="例如 youtube.com" autocomplete="off"><button type="button" id="domainAdd">加入</button></div>
+      <div class="save-status" id="domainsStatus" style="display:none"></div>
+      <div class="modal-actions"><button type="button" id="domainsClose">關閉</button></div>
     </div>
   </div>
 

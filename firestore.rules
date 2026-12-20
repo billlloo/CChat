@@ -92,18 +92,108 @@ service cloud.firestore {
       );
     }
 
+    // Pin 清單：全局上限 3 條，兩位成員都可以 pin/unpin。
+    match /settings/pins {
+      allow get: if isMember();
+      allow list: if false;
+      allow create, update: if isMember()
+        && request.resource.data.keys().hasOnly(['messageIds', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['messageIds', 'updatedAt', 'updatedBy'])
+        && request.resource.data.messageIds is list
+        && request.resource.data.messageIds.size() <= 3
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // Domain 歸組清單：兩邊共用，虛擬房即時篩選，唔回填舊訊息。
+    match /settings/domains {
+      allow get: if isMember();
+      allow list: if false;
+      allow create, update: if isMember()
+        && request.resource.data.keys().hasOnly(['domains', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['domains', 'updatedAt', 'updatedBy'])
+        && request.resource.data.domains is list
+        && request.resource.data.domains.size() <= 20
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // 主題房（side chat）。主房係虛擬嘅 'main'，唔入呢個 collection。
+    match /rooms/{roomId} {
+      allow get, list: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['name', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['name', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 50
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow update: if isMember()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'updatedAt', 'updatedBy'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 50
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // Web Push 訂閱：只可以寫自己嘅；Cloud Function 用 Admin SDK 讀。
+    match /pushSubscriptions/{subId} {
+      allow get, list: if isMember() && resource.data.uid == request.auth.uid;
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['uid', 'endpoint', 'keys', 'userAgent', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['uid', 'endpoint', 'keys', 'userAgent', 'createdAt', 'updatedAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.endpoint is string
+        && request.resource.data.endpoint.matches('https://.*')
+        && request.resource.data.endpoint.size() <= 2048
+        && request.resource.data.keys is map
+        && request.resource.data.keys.keys().hasOnly(['p256dh', 'auth'])
+        && request.resource.data.keys.p256dh is string
+        && request.resource.data.keys.p256dh.size() <= 512
+        && request.resource.data.keys.auth is string
+        && request.resource.data.keys.auth.size() <= 512
+        && request.resource.data.userAgent is string
+        && request.resource.data.userAgent.size() <= 512
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isMember()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['endpoint', 'keys', 'userAgent', 'createdAt', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isMember() && resource.data.uid == request.auth.uid;
+    }
+
     match /messages/{messageId} {
       allow get, list: if isMember();
 
       allow create: if isMember()
         && request.resource.data.keys().hasOnly([
           'senderUid', 'senderName', 'type', 'text', 'mediaUrl',
-          'storagePath', 'replyToId', 'createdAt', 'editedAt', 'readBy'
+          'storagePath', 'replyToId', 'roomId', 'durationSec',
+          'createdAt', 'editedAt', 'readBy'
         ])
         && request.resource.data.keys().hasAll([
           'senderUid', 'senderName', 'type', 'text', 'mediaUrl',
-          'storagePath', 'replyToId', 'createdAt', 'editedAt', 'readBy'
+          'storagePath', 'replyToId', 'roomId', 'durationSec',
+          'createdAt', 'editedAt', 'readBy'
         ])
+        && request.resource.data.roomId is string
+        && request.resource.data.roomId.size() > 0
+        && request.resource.data.roomId.size() <= 128
+        && (
+          request.resource.data.roomId == 'main'
+          || exists(/databases/$(database)/documents/rooms/$(request.resource.data.roomId))
+        )
         && request.resource.data.senderUid == request.auth.uid
         && request.resource.data.senderName == memberData().username
         && request.resource.data.createdAt == request.time
@@ -126,6 +216,7 @@ service cloud.firestore {
             && request.resource.data.text.size() <= 2000
             && request.resource.data.mediaUrl == null
             && request.resource.data.storagePath == null
+            && request.resource.data.durationSec == null
           )
           || (
             request.resource.data.type == 'system'
@@ -135,6 +226,8 @@ service cloud.firestore {
             && request.resource.data.mediaUrl == null
             && request.resource.data.storagePath == null
             && request.resource.data.replyToId == null
+            && request.resource.data.roomId == 'main'
+            && request.resource.data.durationSec == null
           )
           || (
             request.resource.data.type == 'image'
@@ -145,6 +238,20 @@ service cloud.firestore {
             && request.resource.data.storagePath.matches(
               'chat-images/' + request.auth.uid + '/' + messageId + '\\.(jpg|png|gif|webp)'
             )
+            && request.resource.data.durationSec == null
+          )
+          || (
+            request.resource.data.type == 'voice'
+            && request.resource.data.text == ''
+            && validStorageUrl(request.resource.data.mediaUrl)
+            && request.resource.data.mediaUrl != null
+            && request.resource.data.storagePath is string
+            && request.resource.data.storagePath.matches(
+              'voice/' + request.auth.uid + '/' + messageId + '\\.(m4a|mp4|webm|ogg)'
+            )
+            && request.resource.data.durationSec is int
+            && request.resource.data.durationSec >= 1
+            && request.resource.data.durationSec <= 120
           )
         );
 
