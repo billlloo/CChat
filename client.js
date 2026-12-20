@@ -213,7 +213,7 @@ function enterChat() {
   currentView = roomParam && roomParam !== 'main' ? { kind: 'room', id: roomParam } : { kind: 'main' };
   authWrap.style.display = 'none';
   chatWrap.style.display = 'flex';
-  document.getElementById('adminLink').style.display = me.role === 'admin' ? 'inline' : 'none';
+  document.getElementById('adminLink').style.display = me.role === 'admin' ? 'block' : 'none';
   renderPartnerAvatar();
   applyBackground();
   renderPresence();
@@ -245,7 +245,7 @@ function enterChat() {
     const updatedMe = usersById.get(me.uid);
     if (updatedMe) {
       me = { ...me, ...updatedMe };
-      document.getElementById('adminLink').style.display = me.role === 'admin' ? 'inline' : 'none';
+      document.getElementById('adminLink').style.display = me.role === 'admin' ? 'block' : 'none';
       renderPartnerAvatar();
       applyBackground();
     }
