@@ -30,7 +30,8 @@ import {
   ref,
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { auth, db, storage, firebaseConfigReady } from './firebase-service.js';
+import { httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
+import { auth, db, storage, functions, firebaseConfigReady } from './firebase-service.js';
 
 let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';
@@ -261,6 +262,7 @@ function enterChat() {
       hasMoreOlder = docs.length === 200;
     }
     renderAll();
+    queueMissingPreviews();
   }, (err) => {
     document.getElementById('presenceText').textContent = friendlyError(err);
   }));
@@ -325,6 +327,7 @@ function normalizeMessage(id, data) {
     replyToId: data.replyToId || null,
     roomId: data.roomId || 'main',
     durationSec: typeof data.durationSec === 'number' ? data.durationSec : null,
+    linkPreview: data.linkPreview || null,
     createdAtMs,
     created_at: new Date(createdAtMs).toISOString(),
     editedAtMs,
@@ -597,6 +600,7 @@ async function renameUser(target, next) {
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
+      linkPreview: null,
     });
     return true;
   } catch (err) {
@@ -830,7 +834,7 @@ function rowSignature(msg, showTime) {
     msg.senderUid, msg.senderName, msg.type, msg.text, msg.mediaUrl,
     msg.editedAtMs, msg.replyToId, quoted ? quoted.senderName : '',
     quoted ? quoteSnippet(quoted) : '', showTime,
-    msg.senderUid === me.uid ? isReadByOther(msg) : '',
+    msg.senderUid === me.uid ? isReadByOther(msg) : '', JSON.stringify(msg.linkPreview || null),
     me.role, pinnedIds.includes(msg.id), msg.durationSec,
   ]);
 }
@@ -919,6 +923,85 @@ function quoteSnippet(msg) {
   return msg.text.length > 40 ? msg.text.slice(0, 40) + '…' : msg.text;
 }
 
+function appendLinkified(el, text) {
+  const re = /https?:\/\/[^\s<>"']+/gi;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text || '')) !== null) {
+    if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+    const href = m[0].replace(/[)\].,，。；;：:！!？?]+$/u, '');
+    const a = document.createElement('a');
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = href;
+    a.addEventListener('click', (e) => e.stopPropagation());
+    el.appendChild(a);
+    last = m.index + href.length;
+    re.lastIndex = last;
+  }
+  if (last < (text || '').length) el.appendChild(document.createTextNode(text.slice(last)));
+}
+function buildLinkPreviewCard(msg) {
+  const p = msg.linkPreview;
+  if (!p || p.status !== 'ok' || !p.url) return null;
+  const card = document.createElement('a');
+  card.className = 'link-preview';
+  card.href = p.url;
+  card.target = '_blank';
+  card.rel = 'noopener noreferrer';
+  card.addEventListener('click', (e) => e.stopPropagation());
+  if (p.image && /^https:\/\//.test(p.image)) {
+    const img = document.createElement('img');
+    img.className = 'link-preview-img';
+    img.src = p.image;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.referrerPolicy = 'no-referrer';
+    card.appendChild(img);
+  }
+  const body = document.createElement('div');
+  body.className = 'link-preview-body';
+  const title = document.createElement('div');
+  title.className = 'link-preview-title';
+  title.textContent = p.title || p.domain || p.url;
+  body.appendChild(title);
+  if (p.description) {
+    const desc = document.createElement('div');
+    desc.className = 'link-preview-desc';
+    desc.textContent = p.description;
+    body.appendChild(desc);
+  }
+  const dom = document.createElement('div');
+  dom.className = 'link-preview-domain';
+  dom.textContent = p.domain || '';
+  body.appendChild(dom);
+  card.appendChild(body);
+  return card;
+}
+// 舊訊息補攞預覽：逐則排隊，最多同時 2 個、每則隔 300ms、每節最多 50 則。
+const previewAttempted = new Set();
+let previewRunning = 0;
+let previewSessionCount = 0;
+function queueMissingPreviews() {
+  if (!me || !functions) return;
+  for (const msg of messages.values()) {
+    if (previewSessionCount >= 50) return;
+    if (msg.type !== 'text' || msg.linkPreview || previewAttempted.has(msg.id)) continue;
+    if (!/https?:\/\//i.test(msg.text || '')) continue;
+    previewAttempted.add(msg.id);
+    previewSessionCount += 1;
+    const run = async () => {
+      while (previewRunning >= 2) await new Promise((r) => setTimeout(r, 300));
+      previewRunning += 1;
+      try {
+        await httpsCallable(functions, 'requestLinkPreview')({ messageId: msg.id });
+      } catch { /* 補攞失敗唔打擾用戶，Function 會標記 failed */ }
+      previewRunning -= 1;
+    };
+    setTimeout(run, previewSessionCount * 300);
+  }
+}
 function buildRow(msg, showTime) {
   if (msg.type === 'system') {
     const notice = document.createElement('div');
@@ -984,8 +1067,10 @@ function buildRow(msg, showTime) {
   } else {
     const text = document.createElement('div');
     text.className = 'text';
-    text.textContent = msg.text;
+    appendLinkified(text, msg.text);
     bubble.appendChild(text);
+    const card = buildLinkPreviewCard(msg);
+    if (card) bubble.appendChild(card);
   }
 
   const meta = document.createElement('div');
@@ -1183,6 +1268,7 @@ async function sendText() {
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
+      linkPreview: null,
     });
     if (currentView.kind === 'folder' && !msgMatchesFolder({ type: 'text', text }, folderById(currentView.id))) {
       const f = folderById(currentView.id);
@@ -1199,6 +1285,25 @@ form.addEventListener('keydown', (e) => {
     e.preventDefault();
     sendText();
   }
+});
+
+// ---------- ＋ 合併掣（emoji／傳相／語音） ----------
+const attachMenu = document.getElementById('attachMenu');
+function closeAttachMenu() {
+  attachMenu.style.display = 'none';
+  document.getElementById('attachBtn').setAttribute('aria-expanded', 'false');
+}
+document.getElementById('attachBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const open = attachMenu.style.display !== 'none';
+  attachMenu.style.display = open ? 'none' : 'flex';
+  document.getElementById('attachBtn').setAttribute('aria-expanded', String(!open));
+});
+['emojiBtn', 'imageBtn', 'voiceBtn'].forEach((id) => {
+  document.getElementById(id).addEventListener('click', closeAttachMenu);
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#attachWrap')) closeAttachMenu();
 });
 
 // ---------- Emoji ----------
@@ -1248,6 +1353,7 @@ document.getElementById('imageInput').addEventListener('change', async (e) => {
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
+      linkPreview: null,
     });
     cancelReply();
   } catch (err) {
@@ -1752,6 +1858,7 @@ document.getElementById('voiceBtn').addEventListener('click', async () => {
           createdAt: serverTimestamp(),
           editedAt: null,
           readBy: {},
+          linkPreview: null,
         });
         cancelReply();
       } catch (err) {

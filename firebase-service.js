@@ -7,6 +7,7 @@ import {
   persistentMultipleTabManager,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import { getStorage } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
+import { getFunctions } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 import {
   initializeAppCheck,
   ReCaptchaEnterpriseProvider,
@@ -45,3 +46,4 @@ function createDb() {
 }
 export const db = createDb();
 export const storage = app ? getStorage(app) : null;
+export const functions = app ? getFunctions(app, 'asia-east2') : null;

@@ -194,12 +194,12 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'senderUid', 'senderName', 'type', 'text', 'mediaUrl',
           'storagePath', 'replyToId', 'roomId', 'durationSec',
-          'createdAt', 'editedAt', 'readBy'
+          'createdAt', 'editedAt', 'readBy', 'linkPreview'
         ])
         && request.resource.data.keys().hasAll([
           'senderUid', 'senderName', 'type', 'text', 'mediaUrl',
           'storagePath', 'replyToId', 'roomId', 'durationSec',
-          'createdAt', 'editedAt', 'readBy'
+          'createdAt', 'editedAt', 'readBy', 'linkPreview'
         ])
         && request.resource.data.roomId is string
         && request.resource.data.roomId.size() > 0
@@ -212,6 +212,7 @@ service cloud.firestore {
         && request.resource.data.senderName == memberData().username
         && request.resource.data.createdAt == request.time
         && request.resource.data.editedAt == null
+        && request.resource.data.linkPreview == null
         && request.resource.data.readBy is map
         && request.resource.data.readBy.size() == 0
         && (

@@ -84,9 +84,14 @@
     <div id="emojiPanel"></div>
 
     <div id="inputBar">
-      <button class="icon-btn" id="emojiBtn" title="表情">😊</button>
-      <button class="icon-btn" id="imageBtn" title="傳相">📷</button>
-      <button class="icon-btn" id="voiceBtn" title="語音訊息">🎤</button>
+      <div id="attachWrap">
+        <button class="icon-btn" id="attachBtn" title="更多功能" aria-haspopup="true" aria-expanded="false">＋</button>
+        <div id="attachMenu" style="display:none">
+          <button class="icon-btn" id="emojiBtn" title="表情">😊</button>
+          <button class="icon-btn" id="imageBtn" title="傳相">📷</button>
+          <button class="icon-btn" id="voiceBtn" title="語音訊息">🎤</button>
+        </div>
+      </div>
       <input id="input" autocomplete="off" placeholder="打啲嘢...">
       <button class="send-btn" id="sendBtn" title="傳送">➤</button>
     </div>

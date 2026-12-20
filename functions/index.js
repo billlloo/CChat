@@ -69,3 +69,52 @@ exports.notifyOnMessage = onDocumentCreated(
     }));
   },
 );
+
+// ---------- Hyperlink 預覽 ----------
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { extractFirstUrl, fetchPreview } = require('./link-preview');
+
+async function processLinkPreview(messageId) {
+  const ref = db.doc('messages/' + messageId);
+  const snap = await ref.get();
+  if (!snap.exists) return null;
+  const msg = snap.data();
+  if (msg.type !== 'text') return null;
+  const existing = msg.linkPreview;
+  if (existing && (existing.status === 'ok' || existing.status === 'failed')) return existing;
+  if (existing && existing.status === 'pending'
+    && Date.now() - (existing.attemptedAt || 0) < 60000) return existing;
+  const url = extractFirstUrl(msg.text);
+  if (!url) return null;
+  await ref.update({ linkPreview: { status: 'pending', url, attemptedAt: Date.now() } });
+  try {
+    const preview = await fetchPreview(url);
+    await ref.update({ linkPreview: { ...preview, attemptedAt: Date.now() } });
+    return preview;
+  } catch (err) {
+    const failed = { status: 'failed', url, attemptedAt: Date.now() };
+    await ref.update({ linkPreview: failed }).catch(() => {});
+    return failed;
+  }
+}
+
+exports.linkPreviewOnMessage = onDocumentCreated(
+  { document: 'messages/{messageId}', region: 'asia-east2' },
+  async (event) => { await processLinkPreview(event.params.messageId); },
+);
+
+// 舊訊息補攞：client 載入時發現冇預覽就逐則叫呢個（client 有節流）。
+exports.requestLinkPreview = onCall(
+  { region: 'asia-east2', enforceAppCheck: true },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', '要登入');
+    const member = await db.doc('members/' + request.auth.uid).get();
+    if (!member.exists) throw new HttpsError('permission-denied', '唔係成員');
+    const messageId = request.data && request.data.messageId;
+    if (typeof messageId !== 'string' || !messageId || messageId.length > 128) {
+      throw new HttpsError('invalid-argument', 'messageId 唔啱');
+    }
+    const preview = await processLinkPreview(messageId);
+    return { status: preview ? preview.status : 'none' };
+  },
+);
