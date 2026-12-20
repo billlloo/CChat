@@ -45,10 +45,16 @@ let hasMoreOlder = false;
 let loadingOlder = false;
 let initialMessagesLoaded = false;
 const renderedRows = new Map(); // id -> { el, signature }
-// v2.4.0 房間狀態：currentView = {kind:'main'} | {kind:'room',id} | {kind:'domain',domain}
+// 房間狀態：currentView = {kind:'main'} | {kind:'room',id} | {kind:'folder',id}
 let currentView = { kind: 'main' };
 let topicRooms = new Map(); // id -> {id,name}
-let domainList = ['instagram.com', 'threads.net'];
+// 資料夾：每個有名稱 + domains 陣列，含任一 domain link 嘅訊息自動入該資料夾。
+const DEFAULT_FOLDERS = [
+  { id: 'instagram', name: 'Instagram', domains: ['instagram.com'] },
+  { id: 'threads', name: 'Threads', domains: ['threads.com', 'threads.net'] },
+];
+let folderList = DEFAULT_FOLDERS.map((f) => ({ ...f, domains: [...f.domains] }));
+let foldersMigrated = false;
 let pinnedIds = [];
 let pinnedMessages = new Map();
 let pinIndex = 0;
@@ -267,10 +273,28 @@ function enterChat() {
     renderRoomList();
     renderAll();
   }, () => {}));
-  unsubscribers.push(onSnapshot(doc(db, 'settings', 'domains'), (snap) => {
-    if (snap.exists() && Array.isArray(snap.data().domains)) domainList = snap.data().domains;
+  unsubscribers.push(onSnapshot(doc(db, 'settings', 'folders'), async (snap) => {
+    if (snap.exists() && Array.isArray(snap.data().folders)) {
+      folderList = snap.data().folders;
+      foldersMigrated = true;
+    } else if (!foldersMigrated) {
+      // 遷移：讀舊 settings/domains 清單轉做資料夾，寫入新文件；舊 domain 唔會唔見。
+      foldersMigrated = true;
+      try {
+        const old = await getDoc(doc(db, 'settings', 'domains'));
+        const oldDomains = old.exists() && Array.isArray(old.data().domains) ? old.data().domains : null;
+        folderList = migrateDomainsToFolders(oldDomains);
+        await setDoc(doc(db, 'settings', 'folders'), {
+          folders: folderList, updatedAt: serverTimestamp(), updatedBy: me.uid,
+        });
+      } catch { /* 遷移失敗就用本地轉換結果顯示，下次再試 */ }
+    }
+    if (currentView.kind === 'folder' && !folderList.some((f) => f.id === currentView.id)) {
+      currentView = { kind: 'main' };
+      updateHeaderTitle();
+    }
     renderRoomList();
-    renderDomainsPanel();
+    renderFoldersPanel();
     renderAll();
   }, () => {}));
   unsubscribers.push(onSnapshot(doc(db, 'settings', 'pins'), async (snap) => {
@@ -684,7 +708,7 @@ document.getElementById('resetBackgroundBtn').addEventListener('click', async ()
 // ---------- 房名 ----------
 document.getElementById('roomName').addEventListener('click', async () => {
   if (!me) return;
-  if (currentView.kind === 'domain') { showAlert('呢間係 domain 虛擬房，唔使改名'); return; }
+  if (currentView.kind === 'folder') { showAlert('呢個係資料夾，喺設定入面「資料夾設定」改名'); return; }
   if (currentView.kind === 'room') {
     const room = topicRooms.get(currentView.id);
     const nextRoom = await showPrompt('改主題房名做咩？', room ? room.name : '');
@@ -748,6 +772,28 @@ function textDomains(text) {
   while ((m = re.exec(text || '')) !== null) hosts.add(m[1].toLowerCase());
   return hosts;
 }
+function migrateDomainsToFolders(oldDomains) {
+  if (!oldDomains || !oldDomains.length) {
+    return DEFAULT_FOLDERS.map((f) => ({ ...f, domains: [...f.domains] }));
+  }
+  const folders = [];
+  const rest = [];
+  const has = (d) => oldDomains.includes(d);
+  if (has('instagram.com')) folders.push({ id: 'instagram', name: 'Instagram', domains: ['instagram.com'] });
+  if (has('threads.net') || has('threads.com')) {
+    folders.push({ id: 'threads', name: 'Threads', domains: ['threads.com', 'threads.net'] });
+  }
+  oldDomains.forEach((d) => {
+    if (!['instagram.com', 'threads.net', 'threads.com'].includes(d)) rest.push(d);
+  });
+  rest.forEach((d) => folders.push({ id: 'folder-' + d.replace(/[^a-z0-9]+/g, '-'), name: d, domains: [d] }));
+  return folders.length ? folders : DEFAULT_FOLDERS.map((f) => ({ ...f, domains: [...f.domains] }));
+}
+function folderById(id) { return folderList.find((f) => f.id === id) || null; }
+function msgMatchesFolder(msg, folder) {
+  if (!folder) return false;
+  return (folder.domains || []).some((d) => msgMatchesDomain(msg, d));
+}
 function msgMatchesDomain(msg, domain) {
   if (msg.type !== 'text') return false;
   for (const host of textDomains(msg.text)) {
@@ -758,12 +804,12 @@ function msgMatchesDomain(msg, domain) {
 function msgInView(msg, view) {
   if (view.kind === 'main') return (msg.roomId || 'main') === 'main';
   if (view.kind === 'room') return msg.roomId === view.id;
-  return msgMatchesDomain(msg, view.domain);
+  return msgMatchesFolder(msg, folderById(view.id));
 }
 function viewTitle(view) {
   if (view.kind === 'main') return roomName;
   if (view.kind === 'room') { const r = topicRooms.get(view.id); return r ? r.name : '主題房'; }
-  return '🔗 ' + view.domain;
+  const f = folderById(view.id); return '📁 ' + (f ? f.name : '資料夾');
 }
 function updateHeaderTitle() {
   document.getElementById('roomName').textContent = viewTitle(currentView);
@@ -1035,7 +1081,17 @@ async function markAsRead() {
     updateUnreadPill();
   }
 }
+async function markAway() {
+  // 離開畫面即刻將 lastSeenAt 清返去過去，通知唔使等 60 秒盲區先推。
+  if (!me) return;
+  try {
+    await updateDoc(doc(db, 'members', me.uid), {
+      lastSeenAt: Timestamp.fromMillis(Date.now() - 120000),
+    });
+  } catch { /* 離開畫面更新失敗唔打擾用戶 */ }
+}
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') markAway();
   if (document.visibilityState === 'visible') {
     heartbeat();
     // 返到前景：重新檢查邊啲未讀訊息而家真係喺畫面入面。
@@ -1049,6 +1105,8 @@ document.addEventListener('visibilitychange', () => {
     markAsRead();
   }
 });
+
+window.addEventListener('pagehide', () => { markAway(); });
 
 // ---------- 引用／編輯／刪除 ----------
 function setReply(msg) {
@@ -1126,8 +1184,9 @@ async function sendText() {
       editedAt: null,
       readBy: {},
     });
-    if (currentView.kind === 'domain' && !msgMatchesDomain({ type: 'text', text }, currentView.domain)) {
-      showAlert('訊息已傳去主房。因為冇含 ' + currentView.domain + ' 嘅 link，唔會出現喺呢間虛擬房。');
+    if (currentView.kind === 'folder' && !msgMatchesFolder({ type: 'text', text }, folderById(currentView.id))) {
+      const f = folderById(currentView.id);
+      showAlert('訊息已傳去主房。因為冇含「' + (f ? f.name : '資料夾') + '」嘅 link，唔會出現喺呢個資料夾。');
     }
   } catch (err) {
     form.value = text;
@@ -1366,7 +1425,7 @@ if (firebaseConfigReady) {
   });
 }
 
-// ---------- v2.4.0：房間列表／主題房／domain 虛擬房 ----------
+// ---------- v2.4.0：房間列表／主題房／資料夾 ----------
 function unreadCountFor(view) {
   if (!me) return 0;
   return [...messages.values()].filter((msg) => (
@@ -1403,10 +1462,10 @@ function renderRoomList() {
   addItem({ kind: 'main' }, roomName, '主房');
   [...topicRooms.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-HK'))
     .forEach((room) => addItem({ kind: 'room', id: room.id }, room.name, '主題房'));
-  domainList.forEach((domain) => addItem({ kind: 'domain', domain }, '🔗 ' + domain, '虛擬房'));
+  folderList.forEach((folder) => addItem({ kind: 'folder', id: folder.id }, '📁 ' + folder.name, '資料夾'));
 }
 async function ensureViewLoaded() {
-  // 房入面載入咗嘅訊息太少就向舊方向掃描載入（虛擬房同主題房都適用，包括舊訊息）。
+  // 房入面載入咗嘅訊息太少就向舊方向掃描載入（資料夾同主題房都適用，包括舊訊息）。
   let guard = 0;
   while (sortedMessages().length < 50 && hasMoreOlder && guard < 20) {
     guard += 1;
@@ -1452,55 +1511,106 @@ document.getElementById('newRoomBtn').addEventListener('click', async () => {
   } catch (err) { showAlert(friendlyError(err)); }
 });
 
-// ---------- v2.4.0：Domain 歸組設定 ----------
-function renderDomainsPanel() {
-  const holder = document.getElementById('domainsList');
-  if (!holder) return;
-  holder.innerHTML = '';
-  domainList.forEach((domain) => {
-    const row = document.createElement('div');
-    row.className = 'domain-row';
-    const label = document.createElement('span');
-    label.textContent = domain;
-    row.appendChild(label);
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.textContent = '移除';
-    del.addEventListener('click', () => saveDomainList(domainList.filter((d) => d !== domain)));
-    row.appendChild(del);
-    holder.appendChild(row);
-  });
+// ---------- 資料夾設定（一個資料夾可含多個 domain） ----------
+function cleanDomain(raw) {
+  return raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
 }
-async function saveDomainList(next) {
+async function saveFolders(next) {
   try {
-    await setDoc(doc(db, 'settings', 'domains'), {
-      domains: next, updatedAt: serverTimestamp(), updatedBy: me.uid,
+    await setDoc(doc(db, 'settings', 'folders'), {
+      folders: next, updatedAt: serverTimestamp(), updatedBy: me.uid,
     });
-    const status = document.getElementById('domainsStatus');
-    status.textContent = '✓ 已儲存，虛擬房即時更新（包括舊訊息）';
+    const status = document.getElementById('foldersStatus');
+    status.textContent = '✓ 已儲存，資料夾即時更新（包括舊訊息）';
     status.style.display = 'block';
   } catch (err) { showAlert(friendlyError(err)); }
 }
-document.getElementById('domainsBtn').addEventListener('click', () => {
+function renderFoldersPanel() {
+  const holder = document.getElementById('foldersList');
+  if (!holder) return;
+  holder.innerHTML = '';
+  folderList.forEach((folder) => {
+    const box = document.createElement('div');
+    box.className = 'folder-box';
+    const head = document.createElement('div');
+    head.className = 'folder-head';
+    const title = document.createElement('span');
+    title.textContent = '📁 ' + folder.name;
+    head.appendChild(title);
+    const rename = document.createElement('button');
+    rename.type = 'button'; rename.textContent = '改名';
+    rename.addEventListener('click', async () => {
+      const next = await showPrompt('資料夾改做咩名？', folder.name);
+      if (next === null) return;
+      const trimmed = next.trim();
+      if (!trimmed || trimmed.length > 50) { showAlert('資料夾名要 1 至 50 個字'); return; }
+      saveFolders(folderList.map((f) => (f.id === folder.id ? { ...f, name: trimmed } : f)));
+    });
+    head.appendChild(rename);
+    const delFolder = document.createElement('button');
+    delFolder.type = 'button'; delFolder.textContent = '刪除資料夾'; delFolder.className = 'danger-btn';
+    delFolder.addEventListener('click', async () => {
+      if (!await showConfirm('刪除資料夾「' + folder.name + '」？訊息本身唔會刪。')) return;
+      saveFolders(folderList.filter((f) => f.id !== folder.id));
+    });
+    head.appendChild(delFolder);
+    box.appendChild(head);
+    (folder.domains || []).forEach((domain) => {
+      const row = document.createElement('div');
+      row.className = 'domain-row';
+      const label = document.createElement('span');
+      label.textContent = domain;
+      row.appendChild(label);
+      const del = document.createElement('button');
+      del.type = 'button'; del.textContent = '移除';
+      del.addEventListener('click', () => saveFolders(folderList.map((f) => (
+        f.id === folder.id ? { ...f, domains: f.domains.filter((d) => d !== domain) } : f
+      ))));
+      row.appendChild(del);
+      box.appendChild(row);
+    });
+    const addRow = document.createElement('div');
+    addRow.className = 'field-row';
+    const input = document.createElement('input');
+    input.placeholder = '加 domain，例如 youtube.com';
+    input.autocomplete = 'off';
+    const add = document.createElement('button');
+    add.type = 'button'; add.textContent = '加入';
+    add.addEventListener('click', () => {
+      const raw = cleanDomain(input.value);
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(raw)) { showAlert('Domain 格式唔啱，例如 youtube.com'); return; }
+      if ((folder.domains || []).includes(raw)) { showAlert('呢個 domain 已經喺呢個資料夾入面'); return; }
+      if ((folder.domains || []).length >= 20) { showAlert('每個資料夾最多 20 個 domain'); return; }
+      input.value = '';
+      saveFolders(folderList.map((f) => (
+        f.id === folder.id ? { ...f, domains: [...(f.domains || []), raw] } : f
+      )));
+    });
+    addRow.appendChild(input);
+    addRow.appendChild(add);
+    box.appendChild(addRow);
+    holder.appendChild(box);
+  });
+}
+document.getElementById('foldersBtn').addEventListener('click', () => {
   closeSettingsMenu();
-  document.getElementById('domainsStatus').style.display = 'none';
-  renderDomainsPanel();
-  document.getElementById('domainsOverlay').style.display = 'flex';
+  document.getElementById('foldersStatus').style.display = 'none';
+  renderFoldersPanel();
+  document.getElementById('foldersOverlay').style.display = 'flex';
 });
-document.getElementById('domainsClose').addEventListener('click', () => {
-  document.getElementById('domainsOverlay').style.display = 'none';
+document.getElementById('foldersClose').addEventListener('click', () => {
+  document.getElementById('foldersOverlay').style.display = 'none';
 });
-document.getElementById('domainsOverlay').addEventListener('click', (e) => {
-  if (e.target.id === 'domainsOverlay') e.target.style.display = 'none';
+document.getElementById('foldersOverlay').addEventListener('click', (e) => {
+  if (e.target.id === 'foldersOverlay') e.target.style.display = 'none';
 });
-document.getElementById('domainAdd').addEventListener('click', () => {
-  const raw = document.getElementById('domainInput').value.trim().toLowerCase()
-    .replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
-  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(raw)) { showAlert('Domain 格式唔啱，例如 youtube.com'); return; }
-  if (domainList.includes(raw)) { showAlert('呢個 domain 已經喺清單入面'); return; }
-  if (domainList.length >= 20) { showAlert('最多 20 個 domain'); return; }
-  document.getElementById('domainInput').value = '';
-  saveDomainList([...domainList, raw]);
+document.getElementById('folderAdd').addEventListener('click', () => {
+  const name = document.getElementById('folderNameInput').value.trim();
+  if (!name || name.length > 50) { showAlert('資料夾名要 1 至 50 個字'); return; }
+  if (folderList.length >= 20) { showAlert('最多 20 個資料夾'); return; }
+  document.getElementById('folderNameInput').value = '';
+  const id = 'folder-' + Date.now().toString(36);
+  saveFolders([...folderList, { id, name, domains: [] }]);
 });
 
 // ---------- v2.4.0：Pin（全局上限 3 條，兩邊同步） ----------

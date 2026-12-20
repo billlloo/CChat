@@ -178,8 +178,15 @@
 .voice-row { display: flex; align-items: center; gap: 8px; min-width: 180px; }
 .voice-row audio { max-width: 210px; height: 36px; }
 .voice-dur { font-size: 12px; color: #667781; white-space: nowrap; }
-#domainsList { margin-bottom: 12px; }
+#foldersList { margin-bottom: 12px; }
 .domain-row { display: flex; align-items: center; gap: 8px; padding: 9px 4px; border-bottom: 1px solid #f0f0f0; font-size: 15px; }
 .domain-row span { flex: 1; }
 .domain-row button { border: none; background: #fdecea; color: #c62828; border-radius: 999px; padding: 5px 12px; font-size: 13px; }
-#domainsClose { background: #eef2f3; color: #3b4a54; }
+#foldersClose { background: #eef2f3; color: #3b4a54; }
+
+.folder-box { border: 1px solid #e3e8ea; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+.folder-head { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 6px; }
+.folder-head span { flex: 1; }
+.folder-head button { border: none; background: #eef2f3; color: #3b4a54; border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+.folder-head button.danger-btn { background: #fdecea; color: #c62828; }
+.folder-box .field-row { margin-top: 8px; }

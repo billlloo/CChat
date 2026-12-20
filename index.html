@@ -51,7 +51,7 @@
           <button type="button" id="myAvatarBtn">J下自己個樣</button>
           <button type="button" id="backgroundBtn">對話背景</button>
           <button type="button" id="notifyBtn">開啟通知</button>
-          <button type="button" id="domainsBtn">Domain 歸組設定</button>
+          <button type="button" id="foldersBtn">資料夾設定</button>
           <button type="button" id="logoutBtn" class="danger">登出</button>
         </div>
       </div>
@@ -107,14 +107,14 @@
     </div>
   </div>
 
-  <div id="domainsOverlay" class="panel-overlay" style="display:none">
+  <div id="foldersOverlay" class="panel-overlay" style="display:none">
     <div class="modal-card" role="dialog" aria-modal="true">
-      <div class="modal-title">Domain 歸組設定</div>
-      <div class="modal-message">清單入面嘅 domain，含該 link 嘅訊息會自動出現喺對應虛擬房（包括舊訊息，唔會搬走原訊息）。兩邊共用同一清單。</div>
-      <div id="domainsList"></div>
-      <div class="field-row"><input id="domainInput" placeholder="例如 youtube.com" autocomplete="off"><button type="button" id="domainAdd">加入</button></div>
-      <div class="save-status" id="domainsStatus" style="display:none"></div>
-      <div class="modal-actions"><button type="button" id="domainsClose">關閉</button></div>
+      <div class="modal-title">資料夾設定</div>
+      <div class="modal-message">每個資料夾可以含多個 domain，含任一 domain link 嘅訊息會自動出現喺該資料夾（包括舊訊息，唔會搬走原訊息）。兩邊共用同一設定。</div>
+      <div id="foldersList"></div>
+      <div class="field-row"><input id="folderNameInput" placeholder="新資料夾名" autocomplete="off"><button type="button" id="folderAdd">開新資料夾</button></div>
+      <div class="save-status" id="foldersStatus" style="display:none"></div>
+      <div class="modal-actions"><button type="button" id="foldersClose">關閉</button></div>
     </div>
   </div>
 

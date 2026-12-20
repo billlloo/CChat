@@ -1,4 +1,4 @@
-# CChat — 私人 Chatroom v2.4.0
+# CChat — 私人 Chatroom v2.4.1
 
 兩個人用嘅私人聊天室。前端係靜態網站，部署喺 GitHub Pages；登入、訊息同圖片分別用 Firebase Authentication、Cloud Firestore 同 Cloud Storage。舊訊息唔遷移，呢個版本由零開始。
 
@@ -180,10 +180,10 @@ Firestore 入面要有兩個 `members` 文件，聊天室先會認得邊個係�
 6. 登出後確認入唔到聊天室；用未加入 `members` 嘅帳號登入，應該會被拒絕。
 7. 管理員入 `https://billlloo.github.io/CChat/admin.html`，確認見到兩個用戶。唔好喺有重要對話之後先試「清走所有對話」。
 
-## v2.4.0 功能
+## v2.4.1 功能
 
 - **Pin**：訊息可置頂（全局上限 3 條，兩邊同步），頂欄下 pin bar 切換／跳去原訊息。
-- **Side chat**：左上角 ☰ 開房間列表，可自由開主題房；domain 虛擬房按設定清單（default `instagram.com`、`threads.net`）即時篩選含該 link 嘅訊息，包括舊訊息，訊息唔搬走。喺虛擬房傳送嘅訊息入主房。
+- **Side chat**：左上角 ☰ 開房間列表，可自由開主題房；資料夾按設定（default Instagram／Threads，Threads 含 `threads.com` + `threads.net`，每個資料夾可含多個 domain）即時篩選含該 link 嘅訊息，包括舊訊息，訊息唔搬走。喺資料夾傳送嘅訊息入主房。
 - **語音訊息**：🎤 錄音傳送（最長 2 分鐘，可取消），對方撳播放。
 - **通知**：PWA + Web Push。iPhone 要先「加入主畫面」，再由主畫面圖示開，喺設定撳「開啟通知」並允許。Cloud Function（`functions/`）喺新訊息時推去對方裝置；VAPID 私鑰只放 functions 環境變數，唔入 repo。
 

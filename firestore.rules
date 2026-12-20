@@ -106,7 +106,21 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Domain 歸組清單：兩邊共用，虛擬房即時篩選，唔回填舊訊息。
+    // 資料夾清單：兩邊共用，每個資料夾有名稱 + domains 陣列，即時篩選，唔回填舊訊息。
+    match /settings/folders {
+      allow get: if isMember();
+      allow list: if false;
+      allow create, update: if isMember()
+        && request.resource.data.keys().hasOnly(['folders', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['folders', 'updatedAt', 'updatedBy'])
+        && request.resource.data.folders is list
+        && request.resource.data.folders.size() <= 20
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // 舊版 domain 清單：保留讀寫俾遷移兼容，新版改用 settings/folders。
     match /settings/domains {
       allow get: if isMember();
       allow list: if false;
