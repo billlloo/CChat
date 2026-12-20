@@ -39,6 +39,8 @@ service firebase.storage {
         && (request.auth.uid == uid || isAdmin());
     }
 
+    // 共用對話背景：上傳去自己 uid 路徑；兩位成員都可以讀，
+    // 更改／回復預設嗰陣要刪到對方上傳嘅舊背景，所以刪除俾兩位成員。
     match /backgrounds/{uid}/{fileName} {
       allow get: if isAllowedUser();
       allow list: if false;
@@ -46,8 +48,7 @@ service firebase.storage {
         && request.auth.uid == uid
         && validImage(5 * 1024 * 1024);
       allow update: if false;
-      allow delete: if isAllowedUser()
-        && (request.auth.uid == uid || isAdmin());
+      allow delete: if isAllowedUser();
     }
 
     match /voice/{uid}/{fileName} {

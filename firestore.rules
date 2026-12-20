@@ -50,7 +50,8 @@ service cloud.firestore {
     }
 
     // members 文件只可以由管理員喺 Firebase Console 建立／刪除／改角色。
-    // 兩位成員都可以改自己或對方名稱；頭像、背景同最後在線時間只可以改自己。
+    // 兩位成員都可以改自己或對方名稱；頭像同最後在線時間只可以改自己。
+    // backgroundUrl/backgroundPath 係舊個人背景欄位，保留俾遷移用，新版改用 settings/background。
     match /members/{uid} {
       allow get, list: if isMember();
       allow create, delete: if false;
@@ -129,6 +130,27 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['domains', 'updatedAt', 'updatedBy'])
         && request.resource.data.domains is list
         && request.resource.data.domains.size() <= 20
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // 共用對話背景：兩位成員都可以更改／回復預設，另一方即時同步。
+    // backgroundUrl 同 backgroundPath 要一齊有或者一齊 null（預設）。
+    match /settings/background {
+      allow get: if isMember();
+      allow list: if false;
+      allow create, update: if isMember()
+        && request.resource.data.keys().hasOnly(['backgroundUrl', 'backgroundPath', 'updatedAt', 'updatedBy'])
+        && request.resource.data.keys().hasAll(['backgroundUrl', 'backgroundPath', 'updatedAt', 'updatedBy'])
+        && validStorageUrl(request.resource.data.backgroundUrl)
+        && (
+          (request.resource.data.backgroundUrl == null
+            && request.resource.data.backgroundPath == null)
+          || (request.resource.data.backgroundUrl != null
+            && request.resource.data.backgroundPath is string
+            && request.resource.data.backgroundPath.matches('backgrounds/[^/]+/[^/]+'))
+        )
         && request.resource.data.updatedAt == request.time
         && request.resource.data.updatedBy == request.auth.uid;
       allow delete: if false;

@@ -57,6 +57,13 @@ const DEFAULT_FOLDERS = [
 let folderList = DEFAULT_FOLDERS.map((f) => ({ ...f, domains: [...f.domains] }));
 let foldersMigrated = false;
 let pinnedIds = [];
+// 共用對話背景（settings/background）：任何一方更改，另一方即時同步。
+let sharedBackground = null; // { backgroundUrl, backgroundPath }，null = 未載入
+let sharedBackgroundLoaded = false;
+let sharedBackgroundExists = false;
+let sharedBackgroundChecked = false; // server 已確認共用文件存唔存在
+let membersLoadedFromServer = false;
+let backgroundMigrated = false;
 let pinnedMessages = new Map();
 let pinIndex = 0;
 const VAPID_PUBLIC_KEY = 'BI44iZDs4vm-guu8hX38Ktp6Z08low5AaAOF9MWt2C0IZ0H321hznePxKnChmojp4lhZihBX5WIoTXiTS-xSagY';
@@ -194,6 +201,12 @@ function enterChat() {
   initialMessagesLoaded = false;
   topicRooms = new Map();
   pinnedIds = [];
+  sharedBackground = null;
+  sharedBackgroundLoaded = false;
+  sharedBackgroundExists = false;
+  sharedBackgroundChecked = false;
+  membersLoadedFromServer = false;
+  backgroundMigrated = false;
   pinnedMessages = new Map();
   pinIndex = 0;
   const roomParam = new URLSearchParams(location.search).get('room');
@@ -238,6 +251,10 @@ function enterChat() {
     }
     renderPresence();
     if (profileChanged) renderAll();
+    if (!snap.metadata.fromCache) {
+      membersLoadedFromServer = true;
+      maybeMigrateBackground();
+    }
   }, (err) => {
     document.getElementById('presenceText').textContent = friendlyError(err);
   }));
@@ -305,6 +322,24 @@ function enterChat() {
     await refreshPinnedMessages();
     renderPinBar();
     renderAll();
+  }, () => {}));
+  unsubscribers.push(onSnapshot(doc(db, 'settings', 'background'), (snap) => {
+    sharedBackgroundExists = snap.exists();
+    if (!snap.metadata.fromCache) sharedBackgroundChecked = true;
+    if (snap.exists()) {
+      const data = snap.data();
+      sharedBackground = {
+        backgroundUrl: data.backgroundUrl || null,
+        backgroundPath: data.backgroundPath || null,
+      };
+      sharedBackgroundLoaded = true;
+      backgroundMigrated = true;
+      applyBackground();
+    } else if (!snap.metadata.fromCache) {
+      // 共用設定未建立：等 members 由 server 載入後做一次遷移。
+      // 用 server snapshot 先決定，避免 cache 誤判唔存在而覆蓋對方新背景。
+      maybeMigrateBackground();
+    }
   }, () => {}));
   unsubscribers.push(onSnapshot(doc(db, 'settings', 'appIcon'), (snap) => {
     if (snap.exists() && snap.data().iconUrl) {
@@ -472,9 +507,44 @@ function renderPartnerAvatar() {
   holder.appendChild(avatarEl(partnerUser(), 'avatar'));
 }
 
+function currentBackgroundUrl() {
+  if (sharedBackgroundLoaded) return sharedBackground.backgroundUrl;
+  return me ? me.backgroundUrl : null; // 共用設定未載入前，先用自己舊背景避免閃爍
+}
+
 function applyBackground() {
   if (!me) return;
-  list.style.backgroundImage = me.backgroundUrl ? `url("${me.backgroundUrl}")` : '';
+  const url = currentBackgroundUrl();
+  list.style.backgroundImage = url ? `url("${url}")` : '';
+}
+
+// 遷移起點：優先 admin 嘅舊個人背景，冇就另一位成員嘅，都冇就預設（null）。
+function pickMigrationBackground(users) {
+  const all = [...users.values()];
+  const admin = all.find((u) => u.role === 'admin' && u.backgroundUrl);
+  const anyone = all.find((u) => u.backgroundUrl);
+  const picked = admin || anyone || null;
+  return picked
+    ? { backgroundUrl: picked.backgroundUrl, backgroundPath: picked.backgroundPath || null }
+    : { backgroundUrl: null, backgroundPath: null };
+}
+
+async function maybeMigrateBackground() {
+  if (backgroundMigrated || sharedBackgroundExists || !sharedBackgroundChecked || !membersLoadedFromServer || !me) return;
+  backgroundMigrated = true;
+  const picked = pickMigrationBackground(usersById);
+  try {
+    await setDoc(doc(db, 'settings', 'background'), {
+      ...picked, updatedAt: serverTimestamp(), updatedBy: me.uid,
+    });
+    // listener 會收到新文件並 apply；本地先即時套用避免等 round-trip。
+    sharedBackground = picked;
+    sharedBackgroundLoaded = true;
+    sharedBackgroundExists = true;
+    applyBackground();
+  } catch {
+    backgroundMigrated = false; // 失敗下次 snapshot 再試
+  }
 }
 
 function validateImage(file, maxBytes) {
@@ -665,7 +735,7 @@ document.getElementById('avatarOverlay').addEventListener('click', (e) => {
 
 document.getElementById('backgroundBtn').addEventListener('click', () => {
   closeSettingsMenu();
-  document.getElementById('backgroundPreview').style.backgroundImage = me.backgroundUrl ? `url("${me.backgroundUrl}")` : '';
+  document.getElementById('backgroundPreview').style.backgroundImage = currentBackgroundUrl() ? `url("${currentBackgroundUrl()}")` : '';
   document.getElementById('backgroundOverlay').style.display = 'flex';
 });
 document.getElementById('backgroundClose').addEventListener('click', () => {
@@ -689,10 +759,15 @@ document.getElementById('backgroundInput').addEventListener('change', async (e) 
     const storageRef = ref(storage, uploadedPath);
     await uploadBytes(storageRef, file, { contentType: file.type });
     const backgroundUrl = await getDownloadURL(storageRef);
-    const oldPath = me.backgroundPath;
-    await updateDoc(doc(db, 'members', me.uid), { backgroundUrl, backgroundPath: uploadedPath });
-    me.backgroundUrl = backgroundUrl;
-    me.backgroundPath = uploadedPath;
+    const oldPath = sharedBackgroundLoaded ? sharedBackground.backgroundPath : me.backgroundPath;
+    await setDoc(doc(db, 'settings', 'background'), {
+      backgroundUrl, backgroundPath: uploadedPath,
+      updatedAt: serverTimestamp(), updatedBy: me.uid,
+    });
+    sharedBackground = { backgroundUrl, backgroundPath: uploadedPath };
+    sharedBackgroundLoaded = true;
+    sharedBackgroundExists = true;
+    backgroundMigrated = true;
     applyBackground();
     if (oldPath && oldPath !== uploadedPath) deleteObject(ref(storage, oldPath)).catch(() => {});
   } catch (err) {
@@ -702,12 +777,17 @@ document.getElementById('backgroundInput').addEventListener('change', async (e) 
 });
 document.getElementById('resetBackgroundBtn').addEventListener('click', async () => {
   document.getElementById('backgroundOverlay').style.display = 'none';
-  if (!me || !me.backgroundUrl) return;
-  const oldPath = me.backgroundPath;
+  if (!me || !currentBackgroundUrl()) return;
+  const oldPath = sharedBackgroundLoaded ? sharedBackground.backgroundPath : me.backgroundPath;
   try {
-    await updateDoc(doc(db, 'members', me.uid), { backgroundUrl: null, backgroundPath: null });
-    me.backgroundUrl = null;
-    me.backgroundPath = null;
+    await setDoc(doc(db, 'settings', 'background'), {
+      backgroundUrl: null, backgroundPath: null,
+      updatedAt: serverTimestamp(), updatedBy: me.uid,
+    });
+    sharedBackground = { backgroundUrl: null, backgroundPath: null };
+    sharedBackgroundLoaded = true;
+    sharedBackgroundExists = true;
+    backgroundMigrated = true;
     applyBackground();
     if (oldPath) deleteObject(ref(storage, oldPath)).catch(() => {});
   } catch (err) {
