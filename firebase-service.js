@@ -7,12 +7,29 @@ import {
   persistentMultipleTabManager,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import { getStorage } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
+import {
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app-check.js';
 import { firebaseConfig, firebaseConfigReady } from './firebase-config.js';
 
-export const APP_VERSION = '2.3.1';
+export const APP_VERSION = '2.3.2';
 export { firebaseConfigReady };
 
 export const app = firebaseConfigReady ? initializeApp(firebaseConfig) : null;
+if (app) {
+  try {
+    // App Check（Fraud Defense / reCAPTCHA Enterprise 隱形驗證）：證明請求嚟自真網站，
+    // 擋 script 撞密碼。site key 係公開值。先監察模式：Console 未開強制執行之前，
+    // 驗證失敗都唔會擋正常登入；確認 Bill 同 Annb 登入正常先開強制。
+    initializeAppCheck(app, {
+      provider: new ReCaptchaEnterpriseProvider('6LeuUUwuAAAAAJkHCRb9vXvdK4XuGmUcrN_CJs-F'),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch {
+    // App Check 初始化失敗唔好阻住登入；監察模式下照常運作。
+  }
+}
 export const auth = app ? getAuth(app) : null;
 function createDb() {
   if (!app) return null;
