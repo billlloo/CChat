@@ -13,8 +13,13 @@
       <a href="index.html">← 返去聊天室</a>
     </header>
 
+    <div id="loading" class="card">
+      <p class="hint" id="loadingText">載入中…</p>
+    </div>
+
     <div id="denied" class="card" style="display:none">
       <p class="error" id="deniedText">需要管理員權限先入到呢頁。</p>
+      <p><a href="index.html">← 返去聊天室</a></p>
     </div>
 
     <div id="admin" style="display:none">
@@ -51,6 +56,17 @@
     </div>
   </div>
 
+  <script>
+    // 看門狗：module 載入失敗或者 auth 一直冇回應嗰陣，唔好留低空白頁。
+    setTimeout(function () {
+      var loading = document.getElementById('loading');
+      if (loading && loading.style.display !== 'none') {
+        document.getElementById('loadingText').innerHTML =
+          '載入唔到後台（可能係網絡或者程式載入失敗）。' +
+          '<br><a href="admin.html">重新載入</a>　<a href="index.html">← 返去聊天室</a>';
+      }
+    }, 12000);
+  </script>
   <script type="module" src="admin.js"></script>
 </body>
 </html>

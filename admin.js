@@ -131,10 +131,32 @@ document.getElementById('clearBtn').addEventListener('click', async () => {
   }
 });
 
+function hideLoading() {
+  document.getElementById('loading').style.display = 'none';
+}
 function deny(message) {
+  hideLoading();
   document.getElementById('admin').style.display = 'none';
   document.getElementById('denied').style.display = 'block';
   document.getElementById('deniedText').textContent = message;
+}
+// 任何未捕捉錯誤都顯示出嚟，唔好空白。
+window.addEventListener('error', (e) => {
+  if (document.getElementById('loading').style.display !== 'none') {
+    deny('載入出錯：' + (e.message || '未知錯誤'));
+  }
+});
+window.addEventListener('unhandledrejection', (e) => {
+  if (document.getElementById('loading').style.display !== 'none') {
+    deny('載入出錯：' + friendlyError(e.reason));
+  }
+});
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(
+      () => reject(new Error(label + '逾時，請檢查網絡後重新載入。')), ms)),
+  ]);
 }
 
 if (!firebaseConfigReady) {
@@ -146,7 +168,7 @@ if (!firebaseConfigReady) {
       return;
     }
     try {
-      const profileSnap = await getDoc(doc(db, 'members', user.uid));
+      const profileSnap = await withTimeout(getDoc(doc(db, 'members', user.uid)), 10000, '讀取用戶資料');
       if (!profileSnap.exists()) {
         deny(`Firestore members 未有你嘅 profile。你的 UID：${user.uid}`);
         return;
@@ -157,13 +179,16 @@ if (!firebaseConfigReady) {
         deny('需要管理員權限先入到呢頁。');
         return;
       }
+      hideLoading();
       document.getElementById('denied').style.display = 'none';
       document.getElementById('admin').style.display = 'block';
-      await loadUsers();
+      await withTimeout(loadUsers(), 10000, '讀取用戶一覽');
       await loadAppIcon();
     } catch (err) {
       deny(friendlyError(err));
     }
+  }, (err) => {
+    deny('登入狀態讀取失敗：' + friendlyError(err));
   });
 }
 
