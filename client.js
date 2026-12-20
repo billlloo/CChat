@@ -348,6 +348,7 @@ function enterChat() {
     }
   }, () => {}));
   refreshPushSubscription();
+  setTimeout(maybePromptNotification, 800);
 
   heartbeat();
   heartbeatTimer = setInterval(heartbeat, 30000);
@@ -2018,26 +2019,102 @@ async function refreshPushSubscription() {
     await subscribePush();
   } catch { /* 背景刷新失敗唔打擾用戶 */ }
 }
-document.getElementById('notifyBtn').addEventListener('click', async () => {
-  closeSettingsMenu();
-  if (!me) return;
+async function enableNotifications() {
+  if (!me) return false;
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
     showAlert(isIOS && !standalone
       ? 'iPhone 要先用 Safari「分享 → 加入主畫面」，再由主畫面圖示開 CChat，先開到通知。'
       : '呢個瀏覽器唔支援 Web Push 通知。');
-    return;
+    return false;
   }
   try {
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') {
-      showAlert('通知權限未允許，請喺瀏覽器／系統設定入面允許 CChat 通知。');
-      return;
+      showAlert('通知權限未允許。iPhone 請去「設定 → 通知 → CChat」開返「允許通知」。');
+      return false;
     }
     await subscribePush();
+    try { localStorage.removeItem(NOTIFY_PROMPT_SNOOZE_KEY); } catch { /* ignore */ }
     showAlert('✓ 通知已開啟。對方 send 訊息而你冇開住 CChat 嗰陣，會收到通知。');
+    return true;
   } catch (err) {
     showAlert('開啟通知失敗：' + friendlyError(err));
+    return false;
   }
+}
+document.getElementById('notifyBtn').addEventListener('click', async () => {
+  closeSettingsMenu();
+  await enableNotifications();
 });
+
+// ---------- 提早提示開啟通知 ----------
+// 狀態判斷（純邏輯）：
+// - 已訂閱 → none（唔提示）
+// - iOS 未加入主畫面（唔支援 Push）→ install（提示加入主畫面步驟）
+// - permission denied → denied（提示去系統設定，唔重複彈系統窗）
+// - 其餘未開啟（default，或 granted 但未訂閱）→ enable（一撳訂閱）
+function notificationPromptState({ isIOS, standalone, supported, permission, subscribed }) {
+  if (subscribed) return 'none';
+  if (!supported) return isIOS && !standalone ? 'install' : 'none';
+  if (permission === 'denied') return 'denied';
+  if (permission === 'granted') return 'enable';
+  return 'enable';
+}
+const NOTIFY_PROMPT_SNOOZE_KEY = 'cchatNotifyPromptSnoozeUntil';
+const NOTIFY_PROMPT_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000; // 「稍後」後 7 日唔再彈
+let notifyPromptShownThisSession = false;
+function snoozeNotifyPrompt() {
+  try {
+    localStorage.setItem(NOTIFY_PROMPT_SNOOZE_KEY, String(Date.now() + NOTIFY_PROMPT_SNOOZE_MS));
+  } catch { /* localStorage 唔可用就淨係今次唔彈 */ }
+}
+async function maybePromptNotification() {
+  if (!me || notifyPromptShownThisSession) return;
+  if (document.getElementById('modalOverlay').style.display === 'flex') return;
+  try {
+    const until = Number(localStorage.getItem(NOTIFY_PROMPT_SNOOZE_KEY) || 0);
+    if (until > Date.now()) return;
+  } catch { /* ignore */ }
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const permission = supported ? Notification.permission : 'default';
+  let subscribed = false;
+  if (supported && permission === 'granted') {
+    try {
+      const registration = await navigator.serviceWorker.getRegistration('./');
+      subscribed = !!(registration && await registration.pushManager.getSubscription());
+    } catch { /* 當未訂閱處理 */ }
+  }
+  const state = notificationPromptState({ isIOS, standalone, supported, permission, subscribed });
+  if (state === 'none' || !me) return;
+  notifyPromptShownThisSession = true;
+  if (state === 'install') {
+    await openModal({
+      title: '開啟通知',
+      message: '想收到對方訊息通知，要先將 CChat 加入主畫面：\n1. 撳 Safari 下面嘅「分享」掣\n2. 揀「加入主畫面」\n3. 之後用主畫面圖示開 CChat，再撳「開啟通知」',
+      confirmText: '知道了',
+      cancelText: '稍後',
+    });
+    snoozeNotifyPrompt();
+  } else if (state === 'denied') {
+    await openModal({
+      title: '通知未開啟',
+      message: 'CChat 通知權限俾系統擋住咗。請去 iPhone「設定 → 通知 → CChat」，開返「允許通知」，之後返嚟設定撳「開啟通知」。',
+      confirmText: '好',
+      cancelText: '稍後',
+    });
+    snoozeNotifyPrompt();
+  } else {
+    const ok = await openModal({
+      title: '開啟通知？',
+      message: '開啟後，對方 send 訊息而你冇開住 CChat 嗰陣，會收到通知，唔使成日入嚟睇。',
+      confirmText: '開啟通知',
+      cancelText: '稍後',
+    });
+    if (ok) await enableNotifications();
+    else snoozeNotifyPrompt();
+  }
+}
