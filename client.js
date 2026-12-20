@@ -1786,6 +1786,9 @@ function renderFoldersPanel() {
     holder.appendChild(box);
   });
 }
+document.getElementById('adminLink').addEventListener('click', () => {
+  location.href = 'admin.html';
+});
 document.getElementById('foldersBtn').addEventListener('click', () => {
   closeSettingsMenu();
   document.getElementById('foldersStatus').style.display = 'none';

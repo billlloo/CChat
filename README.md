@@ -1,4 +1,4 @@
-# CChat — 私人 Chatroom v2.4.2
+# CChat — 私人 Chatroom v2.4.3
 
 兩個人用嘅私人聊天室。前端係靜態網站，部署喺 GitHub Pages；登入、訊息同圖片分別用 Firebase Authentication、Cloud Firestore 同 Cloud Storage。舊訊息唔遷移，呢個版本由零開始。
 
@@ -179,6 +179,10 @@ Firestore 入面要有兩個 `members` 文件，聊天室先會認得邊個係�
 5. 換頭像、改房名，確認另一邊即時更新。
 6. 登出後確認入唔到聊天室；用未加入 `members` 嘅帳號登入，應該會被拒絕。
 7. 管理員入 `https://billlloo.github.io/CChat/admin.html`，確認見到兩個用戶。唔好喺有重要對話之後先試「清走所有對話」。
+
+## v2.4.3 功能
+
+- **後台掣統一 style**：「後台」改用同設定選單其他項目完全相同嘅掣格式（字體大小、padding、對齊、顏色），冇專屬細字 style。
 
 ## v2.4.2 功能
 
