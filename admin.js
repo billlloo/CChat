@@ -19,7 +19,7 @@ import {
   ref,
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { auth, db, storage, firebaseConfigReady } from './firebase-service.js';
+import { auth, db, storage, firebaseConfigReady } from './firebase-service.js?v=2.4.4';
 
 let me = null;
 

@@ -31,7 +31,7 @@ import {
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
-import { auth, db, storage, functions, firebaseConfigReady } from './firebase-service.js';
+import { auth, db, storage, functions, firebaseConfigReady } from './firebase-service.js?v=2.4.4';
 
 let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';
@@ -1786,9 +1786,7 @@ function renderFoldersPanel() {
     holder.appendChild(box);
   });
 }
-document.getElementById('adminLink').addEventListener('click', () => {
-  location.href = 'admin.html';
-});
+// 後台係真連結 <a href="admin.html">，唔靠 JS 跳轉，避免快取錯配變死掣。
 document.getElementById('foldersBtn').addEventListener('click', () => {
   closeSettingsMenu();
   document.getElementById('foldersStatus').style.display = 'none';
