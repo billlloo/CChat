@@ -1,4 +1,4 @@
-# CChat — 私人 Chatroom v2.4.7
+# CChat — 私人 Chatroom v2.4.8
 
 兩位成員用嘅私人聊天室。前端係靜態網站，部署喺 GitHub Pages；登入、訊息、圖片同推播分別用 Firebase Authentication、Cloud Firestore、Cloud Storage、Cloud Functions 同 Web Push。
 
@@ -18,7 +18,7 @@
 
 - 即時文字訊息、離線快取同離線補發、碌到頂自動載入更舊訊息
 - 單剔未讀／藍色雙剔已讀（訊息進入畫面先標已讀）、在線狀態
-- 傳相連頁內全屏預覽、語音訊息（最長 2 分鐘）、emoji
+- 傳相預覽 panel（影相／相簿統一入 panel，可一次揀多張、逐張加、移除、放大預覽，確認先逐張傳送）連頁內全屏預覽、語音訊息（最長 2 分鐘）
 - 引用、編輯、刪除、搜尋最近 1000 則訊息
 - Pin 訊息（全局上限 3 條，兩邊同步）
 - Side chat 雜物房；資料夾按 domain 即時篩選含該 hyperlink 嘅訊息（包括舊訊息，訊息唔搬走；一個資料夾可含多個 domain）
@@ -152,6 +152,15 @@ Firestore 要有兩個 `members` 文件，文件 ID 必須同 Authentication UID
 - 定期睇 Firebase **Usage and billing**；預算提示唔等於用量上限。
 
 ## 版本記錄
+
+### v2.4.8
+
+- 長按訊息功能選單改彈起式列表（bottom sheet）：半透明背景、底部圓角卡由下而上滑入，頂部顯示訊息摘要（邊個＋內容頭段），列表逐行圖示＋文字（回覆／置頂或取消置頂／編輯／刪除，刪除紅色，權限照舊）；撳背景、向下滑、取消或 Esc 收起，揀完即收。跟 Visual Viewport 定位，鍵盤開住唔俾遮，底部留 home indicator 安全區。移除舊氣泡下方小掣選單，右滑回覆保留。
+
+- 相片預覽 panel：影相／媒體櫃揀相統一入輸入框上面嘅預覽 panel，唔即刻傳送；縮圖橫向捲、每張可移除／放大預覽、「＋ 再加相」、取消全部、「傳送（N 張）」逐張上傳逐張出訊息，有百分比同整體進度，失敗嗰張顯示原因可重試／移除。沿用 JPG／PNG／GIF／WebP、每張最多 5MB 驗證，HEIC／HEIF 明確提示唔支援。
+- 移除表情符號掣同 emoji panel（用 iPhone 原生鍵盤 emoji），＋選單剩傳相／語音，相關死 code 一併清走。
+- 修自己語音訊息播放進度條唔變色：自己氣泡嘅聲波底色規則權重高過已播規則，補返已播狀態專屬規則，播放進度跟時間變綠。
+- 修開 app splash 閃舊圖：splash logo 唔再預載 default icon，有快取嘅自訂 icon 即刻用，未確定之前透明留位，讀到設定先淡入；確認未上傳過 icon 先顯示 default。
 
 ### v2.4.7
 

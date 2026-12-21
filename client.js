@@ -1,5 +1,5 @@
 // Firebase v2 瀏覽器端：Authentication 登入 + Firestore 即時訊息／已讀／在線心跳
-// + Cloud Storage 傳相／頭像 + emoji + 引用／編輯／刪除／搜尋
+// + Cloud Storage 傳相／頭像 + 引用／編輯／刪除／搜尋
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -29,9 +29,10 @@ import {
   getDownloadURL,
   ref,
   uploadBytes,
+  uploadBytesResumable,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
-import { auth, db, storage, functions, firebaseConfigReady, restGetDoc, restListCollection, restQueryMessages } from './firebase-service.js?v=2.4.7';
+import { auth, db, storage, functions, firebaseConfigReady, restGetDoc, restListCollection, restQueryMessages } from './firebase-service.js?v=2.4.8';
 
 let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';
@@ -88,7 +89,6 @@ const loginBox = document.getElementById('loginBox');
 const chatWrap = document.getElementById('chatWrap');
 const list = document.getElementById('messages');
 const form = document.getElementById('input');
-const emojiPanel = document.getElementById('emojiPanel');
 const loginBtn = document.getElementById('loginBtn');
 const splash = document.getElementById('splash');
 let splashDone = false;
@@ -96,11 +96,35 @@ function hideSplash() {
   splashDone = true;
   if (splash) splash.style.display = 'none';
 }
-// splash logo：優先用上次記低嘅 appIcon（後台上傳嗰張），未有就 icon.svg
-try {
-  const cachedIcon = localStorage.getItem('cchatAppIconUrl');
-  if (cachedIcon) document.getElementById('splashLogo').src = cachedIcon;
-} catch { /* localStorage 唔可用就用預設 logo */ }
+// app icon 統一入口：splash logo / apple-touch-icon / favicon 一齊換，
+// 並記低狀態俾下次開 app 嘅 splash inline script 即刻用，唔閃舊圖。
+// iconUrl 有值 = 後台上傳嗰張；null = 確認冇上傳過，先顯示 default icon.svg。
+function applyAppIcon(iconUrl) {
+  const url = iconUrl || 'icon.svg';
+  document.getElementById('appleTouchIcon').href = url;
+  document.getElementById('favicon').href = url;
+  const img = document.getElementById('splashLogo');
+  if (img) {
+    if (img.getAttribute('src') !== url) {
+      img.classList.remove('show');
+      img.onload = () => img.classList.add('show');
+      img.onerror = () => img.classList.remove('show');
+      img.src = url;
+      if (img.complete && img.naturalWidth) img.classList.add('show');
+    } else if (img.complete && img.naturalWidth) {
+      img.classList.add('show');
+    }
+  }
+  try {
+    if (iconUrl) {
+      localStorage.setItem('cchatAppIconUrl', iconUrl);
+      localStorage.setItem('cchatAppIconState', 'custom');
+    } else {
+      localStorage.removeItem('cchatAppIconUrl');
+      localStorage.setItem('cchatAppIconState', 'default');
+    }
+  } catch { /* 唔記得都唔緊要，下次 splash 留空等 settings */ }
+}
 
 const IMAGE_TYPES = {
   'image/jpeg': 'jpg',
@@ -166,8 +190,6 @@ form.addEventListener('focus', () => {
   setTimeout(() => { list.scrollTop = list.scrollHeight; }, 300);
 });
 
-const EMOJIS = ['😀','😁','😂','🤣','😊','😍','😘','😎','🤔','🙂','😉','😅','😭','😡','😴','🤯','🥰','😜','😇','🤗','👍','👎','🙏','👏','🙌','💪','👀','✌️','🤞','🫶','❤️','💔','💯','🔥','✨','🎉','🎂','🍕','🍔','☕','🍺','⚽','🏀','🎮','🎵','🎬','📚','💻','📱','🚗','✈️','🏠','🌙','☀️','🌧️','❄️','🌸','🐶','🐱','🦄','👻','💩','🤖','👑','💎','🎁','💡','📌','✅','❌','❓','❗','💬','😺','😹','😻','🙈','🙉','🙊','💋','👋','🖐️','👌','🤝','💰','🛒','🎓','🏆','🥇','⚠️','🔔','📅','📍','🧸','🍎','🍓','🍦','🍩','🥤'];
-
 function timestampToMs(value) {
   if (!value) return Date.now();
   if (typeof value.toMillis === 'function') return value.toMillis();
@@ -194,6 +216,8 @@ function friendlyError(err) {
 
 function showAuth() {
   hideSplash();
+  const sheet = document.getElementById('msgSheetOverlay');
+  if (sheet) { sheet.classList.remove('show'); sheet.style.display = 'none'; }
   authWrap.style.display = 'flex';
   chatWrap.style.display = 'none';
   configBox.style.display = firebaseConfigReady ? 'none' : 'block';
@@ -430,10 +454,9 @@ async function runRestInitialFallback(generation) {
   }
   if (!sdkInitialLoaded.appIcon) {
     tasks.push(restGetDoc('settings/appIcon').then((rest) => {
-      if (generation !== loadGeneration || !rest.exists || !rest.data.iconUrl) return;
-      document.getElementById('appleTouchIcon').href = rest.data.iconUrl;
-      document.getElementById('favicon').href = rest.data.iconUrl;
-      try { localStorage.setItem('cchatAppIconUrl', rest.data.iconUrl); } catch { /* 唔記得都唔緊要 */ }
+      if (generation !== loadGeneration) return;
+      // REST 係 server 結果：冇文件/冇 iconUrl 即係未上傳過，顯示 default
+      applyAppIcon(rest.exists && rest.data.iconUrl ? rest.data.iconUrl : null);
     }));
   }
   const results = await Promise.allSettled(tasks);
@@ -626,9 +649,11 @@ function enterChat() {
   unsubscribers.push(onSnapshot(doc(db, 'settings', 'appIcon'), (snap) => {
     sdkInitialLoaded.appIcon = true;
     if (snap.exists() && snap.data().iconUrl) {
-      document.getElementById('appleTouchIcon').href = snap.data().iconUrl;
-      document.getElementById('favicon').href = snap.data().iconUrl;
-      try { localStorage.setItem('cchatAppIconUrl', snap.data().iconUrl); } catch { /* 唔記得都唔緊要 */ }
+      applyAppIcon(snap.data().iconUrl);
+    } else if (!snap.metadata.fromCache) {
+      // server 確認未上傳過 icon，先顯示 default；cache 話冇可能係舊狀態，
+      // 唔好搶先顯示舊圖，splash logo 留空等 server 結果
+      applyAppIcon(null);
     }
   }, () => {}));
   refreshPushSubscription();
@@ -1475,16 +1500,107 @@ function buildVoicePlayer(msg) {
 // 橫向滑動先會派 pointermove 俾我哋；直向郁得多就放棄手勢，唔阻捲動。
 const SWIPE_REPLY_THRESHOLD = 56; // 滑過呢個距離（px）放手就觸發回覆
 const LONG_PRESS_MS = 500;
-function closeMessageMenus(exceptRow) {
-  list.querySelectorAll('.msg-row.show-actions').forEach((r) => {
-    if (r !== exceptRow) r.classList.remove('show-actions');
-  });
+// 彈起式功能列表（bottom sheet）：單例 overlay，同一時間只開一個。
+// 撳半透明背景、向下滑、取消掣、Esc 都收起；揀完功能即收起。
+const msgSheetOverlay = document.getElementById('msgSheetOverlay');
+const msgSheet = document.getElementById('msgSheet');
+const msgSheetItems = document.getElementById('msgSheetItems');
+let msgSheetCloseTimer = null;
+const SHEET_ICONS = {
+  reply: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 7 7v3"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3.5 3.5a1 1 0 0 1-.7 1.5H7.2a1 1 0 0 1-.7-1.5L10 10z"/><path d="M12 15v6"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3.5a2.8 2.8 0 0 1 4 4L8 20.5l-5 1 1-5z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>',
+};
+function closeMessageSheet() {
+  if (msgSheetOverlay.style.display === 'none') return;
+  msgSheetOverlay.classList.remove('show');
+  msgSheet.style.transform = '';
+  clearTimeout(msgSheetCloseTimer);
+  msgSheetCloseTimer = setTimeout(() => {
+    msgSheetOverlay.style.display = 'none';
+    msgSheetItems.textContent = '';
+  }, 240);
 }
-// 撳其他地方收起選單（選單掣自己 stopPropagation，唔會俾呢度即刻收返）
-document.addEventListener('click', (e) => {
-  if (e.target && e.target.closest && e.target.closest('.actions')) return;
-  closeMessageMenus(null);
+function openMessageSheet(msg) {
+  clearTimeout(msgSheetCloseTimer);
+  const own = msg.senderUid === me.uid;
+  document.getElementById('msgSheetSender').textContent =
+    msg.senderName + (own ? '（你）' : '');
+  document.getElementById('msgSheetText').textContent =
+    msg.type === 'image' ? '圖片'
+      : msg.type === 'voice' ? '🎤 語音訊息'
+        : (msg.text.length > 80 ? msg.text.slice(0, 80) + '…' : msg.text);
+  msgSheetItems.textContent = '';
+  const items = [
+    { icon: 'reply', label: '回覆', run: () => setReply(msg) },
+    {
+      icon: 'pin',
+      label: pinnedIds.includes(msg.id) ? '取消置頂' : '置頂',
+      run: () => togglePin(msg),
+    },
+  ];
+  if (own && msg.type === 'text') {
+    items.push({ icon: 'edit', label: '編輯', run: () => editMessage(msg) });
+  }
+  if (own || me.role === 'admin') {
+    items.push({ icon: 'trash', label: '刪除', danger: true, run: () => deleteMessage(msg) });
+  }
+  items.forEach((item) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sheet-item' + (item.danger ? ' danger' : '');
+    btn.innerHTML = SHEET_ICONS[item.icon];
+    const label = document.createElement('span');
+    label.textContent = item.label;
+    btn.appendChild(label);
+    btn.addEventListener('click', () => { closeMessageSheet(); item.run(); });
+    msgSheetItems.appendChild(btn);
+  });
+  msgSheet.style.transform = '';
+  msgSheetOverlay.style.display = 'flex';
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    msgSheetOverlay.classList.add('show');
+  }));
+}
+msgSheetOverlay.addEventListener('click', (e) => {
+  if (e.target === msgSheetOverlay) closeMessageSheet();
 });
+document.getElementById('msgSheetCancel').addEventListener('click', closeMessageSheet);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeMessageSheet();
+});
+// 向下滑收起：喺 grab handle／摘要區拖，卡跟手指郁，過門檻放手收起，唔夠彈返
+(function attachSheetDrag() {
+  const drag = document.getElementById('msgSheetDrag');
+  let pointerId = null;
+  let startY = 0;
+  drag.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) return;
+    pointerId = e.pointerId;
+    startY = e.clientY;
+    msgSheet.style.transition = 'none';
+    try { drag.setPointerCapture(e.pointerId); } catch { /* 唔支援就算 */ }
+  });
+  drag.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pointerId) return;
+    const dy = Math.max(0, e.clientY - startY);
+    msgSheet.style.transform = `translateY(${dy}px)`;
+  });
+  function endDrag(e, cancelled) {
+    if (e.pointerId !== pointerId) return;
+    const dy = e.clientY - startY;
+    pointerId = null;
+    msgSheet.style.transition = '';
+    if (!cancelled && dy > 70) {
+      closeMessageSheet();
+    } else {
+      msgSheet.style.transform = '';
+    }
+  }
+  drag.addEventListener('pointerup', (e) => endDrag(e, false));
+  drag.addEventListener('pointercancel', (e) => endDrag(e, true));
+})();
 function attachMessageGestures(row, bubble, msg) {
   const icon = document.createElement('div');
   icon.className = 'swipe-reply-icon';
@@ -1518,13 +1634,11 @@ function attachMessageGestures(row, bubble, msg) {
   // 桌面右鍵同長按一樣出選單，順便擋 iOS 長按 callout
   bubble.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    closeMessageMenus(row);
-    row.classList.add('show-actions');
+    openMessageSheet(msg);
   });
 
   bubble.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    if (e.target.closest && e.target.closest('.actions')) return;
     pointerId = e.pointerId;
     startX = e.clientX;
     startY = e.clientY;
@@ -1534,8 +1648,7 @@ function attachMessageGestures(row, bubble, msg) {
       if (mode) return;
       mode = 'long';
       suppressClickUntil = Date.now() + 600;
-      closeMessageMenus(row);
-      row.classList.add('show-actions');
+      openMessageSheet(msg);
       if (navigator.vibrate) navigator.vibrate(10);
     }, LONG_PRESS_MS);
   });
@@ -1681,34 +1794,6 @@ function buildRow(msg, showTime) {
   }
   bubble.appendChild(meta);
 
-  const actions = document.createElement('div');
-  actions.className = 'actions';
-  const replyBtn = document.createElement('button');
-  replyBtn.type = 'button';
-  replyBtn.textContent = '回覆';
-  replyBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMessageMenus(null); setReply(msg); });
-  actions.appendChild(replyBtn);
-  const pinBtn = document.createElement('button');
-  pinBtn.type = 'button';
-  pinBtn.textContent = pinnedIds.includes(msg.id) ? '取消置頂' : '📌 置頂';
-  pinBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMessageMenus(null); togglePin(msg); });
-  actions.appendChild(pinBtn);
-
-  if (own && msg.type === 'text') {
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.textContent = '編輯';
-    editBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMessageMenus(null); editMessage(msg); });
-    actions.appendChild(editBtn);
-  }
-  if (own || me.role === 'admin') {
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.textContent = '刪除';
-    delBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMessageMenus(null); deleteMessage(msg); });
-    actions.appendChild(delBtn);
-  }
-  bubble.appendChild(actions);
   row.appendChild(bubble);
   attachMessageGestures(row, bubble, msg);
   return row;
@@ -1872,7 +1957,7 @@ form.addEventListener('keydown', (e) => {
   }
 });
 
-// ---------- ＋ 合併掣（emoji／傳相／語音） ----------
+// ---------- ＋ 合併掣（傳相／語音） ----------
 const attachMenu = document.getElementById('attachMenu');
 function closeAttachMenu() {
   attachMenu.style.display = 'none';
@@ -1884,46 +1969,153 @@ document.getElementById('attachBtn').addEventListener('click', (e) => {
   attachMenu.style.display = open ? 'none' : 'flex';
   document.getElementById('attachBtn').setAttribute('aria-expanded', String(!open));
 });
-['emojiBtn', 'imageBtn', 'voiceBtn'].forEach((id) => {
+['imageBtn', 'voiceBtn'].forEach((id) => {
   document.getElementById(id).addEventListener('click', closeAttachMenu);
 });
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#attachWrap')) closeAttachMenu();
 });
 
-// ---------- Emoji ----------
-EMOJIS.forEach((em) => {
-  const span = document.createElement('span');
-  span.textContent = em;
-  span.addEventListener('click', () => {
-    const start = form.selectionStart || form.value.length;
-    const end = form.selectionEnd || form.value.length;
-    form.value = form.value.slice(0, start) + em + form.value.slice(end);
-    form.focus();
-    form.selectionStart = form.selectionEnd = start + em.length;
+// ---------- 傳相預覽 panel ----------
+// 影相／相簿揀相統一入 panel，唔即刻 send；可逐張加、一次揀多張、
+// 移除、放大預覽，撳傳送先逐張上傳逐張出訊息（沿用現有圖片訊息格式）。
+const imagePreviewPanel = document.getElementById('imagePreviewPanel');
+const imagePreviewList = document.getElementById('imagePreviewList');
+const imagePreviewStatus = document.getElementById('imagePreviewStatus');
+const imagePreviewSendBtn = document.getElementById('imagePreviewSend');
+const imagePreviewAddBtn = document.getElementById('imagePreviewAdd');
+const imagePreviewCancelBtn = document.getElementById('imagePreviewCancel');
+let pendingImages = []; // {id,file,ext,url,status:'ready'|'uploading'|'failed'|'invalid',error,progress}
+let pendingImageSeq = 0;
+let sendingImages = false;
+
+function imageValidationError(file) {
+  const name = (file && file.name) || '相片';
+  if (!file) return '未揀圖片';
+  if (file.type === 'image/heic' || file.type === 'image/heif' || /\.(heic|heif)$/i.test(name)) {
+    return `「${name}」係 HEIC／HEIF，暫時唔支援，請轉做 JPG 或 PNG 再加`;
+  }
+  if (!IMAGE_TYPES[file.type]) return `「${name}」只接受 JPG、PNG、GIF 或 WebP 圖片`;
+  if (file.size > 5 * 1024 * 1024) return `「${name}」太大，最多 5MB`;
+  return '';
+}
+
+function renderImagePreview(statusText) {
+  const sendable = pendingImages.filter((x) => x.status === 'ready' || x.status === 'failed');
+  const invalid = pendingImages.filter((x) => x.status === 'invalid');
+  imagePreviewPanel.style.display = pendingImages.length ? 'block' : 'none';
+  imagePreviewList.innerHTML = '';
+  pendingImages.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'image-preview-item' + (item.status === 'invalid' || item.status === 'failed' ? ' has-error' : '');
+    if (item.url) {
+      const img = document.createElement('img');
+      img.src = item.url;
+      img.alt = item.file.name || '待傳送相片';
+      img.title = '撳嚟放大預覽';
+      img.addEventListener('click', () => openImageViewer(item.url));
+      card.appendChild(img);
+    } else {
+      const placeholder = document.createElement('div');
+      placeholder.className = 'image-preview-placeholder';
+      placeholder.textContent = '⚠️';
+      card.appendChild(placeholder);
+    }
+    if (item.status === 'uploading') {
+      const overlay = document.createElement('div');
+      overlay.className = 'image-preview-progress';
+      overlay.textContent = `${item.progress || 0}%`;
+      card.appendChild(overlay);
+    }
+    if (item.status === 'failed') {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'image-preview-retry';
+      retry.textContent = '重試';
+      retry.disabled = sendingImages;
+      retry.addEventListener('click', () => sendPendingImages([item]));
+      card.appendChild(retry);
+    }
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'image-preview-remove';
+    remove.textContent = '✕';
+    remove.title = '移除呢張';
+    remove.setAttribute('aria-label', '移除呢張相');
+    remove.disabled = sendingImages || item.status === 'uploading';
+    remove.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removePendingImage(item.id);
+    });
+    card.appendChild(remove);
+    if (item.error) {
+      const err = document.createElement('div');
+      err.className = 'image-preview-error';
+      err.textContent = item.error;
+      err.title = item.error;
+      card.appendChild(err);
+    }
+    imagePreviewList.appendChild(card);
   });
-  emojiPanel.appendChild(span);
-});
-document.getElementById('emojiBtn').addEventListener('click', () => {
-  emojiPanel.classList.toggle('open');
-});
+  imagePreviewSendBtn.textContent = sendingImages
+    ? '傳送緊…'
+    : `傳送（${sendable.length} 張）`;
+  imagePreviewSendBtn.disabled = sendingImages || sendable.length === 0;
+  imagePreviewAddBtn.disabled = sendingImages;
+  imagePreviewCancelBtn.disabled = sendingImages;
+  if (statusText !== undefined) {
+    imagePreviewStatus.textContent = statusText;
+  } else if (!sendingImages) {
+    imagePreviewStatus.textContent = invalid.length
+      ? `${invalid.length} 張唔支援／太大，唔會傳送；可以移除或者再加相。`
+      : (pendingImages.length ? `已揀 ${sendable.length} 張，可以再加相或者撳傳送。` : '');
+  }
+  imagePreviewStatus.style.display = imagePreviewStatus.textContent ? 'block' : 'none';
+}
 
-// ---------- 傳相 ----------
-document.getElementById('imageBtn').addEventListener('click', () => {
-  document.getElementById('imageInput').click();
-});
+function removePendingImage(id) {
+  const item = pendingImages.find((x) => x.id === id);
+  if (item && item.url) URL.revokeObjectURL(item.url);
+  pendingImages = pendingImages.filter((x) => x.id !== id);
+  renderImagePreview();
+}
 
-document.getElementById('imageInput').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  e.target.value = '';
-  if (!file || !me) return;
-  let storagePath = null;
+function clearPendingImages() {
+  pendingImages.forEach((item) => { if (item.url) URL.revokeObjectURL(item.url); });
+  pendingImages = [];
+  renderImagePreview('');
+}
+
+function addPendingImages(files) {
+  if (!me || !files || !files.length) return;
+  [...files].forEach((file) => {
+    const error = imageValidationError(file);
+    pendingImages.push({
+      id: ++pendingImageSeq,
+      file,
+      ext: error ? null : IMAGE_TYPES[file.type],
+      url: error ? null : URL.createObjectURL(file),
+      status: error ? 'invalid' : 'ready',
+      error,
+      progress: 0,
+    });
+  });
+  renderImagePreview();
+  imagePreviewList.scrollLeft = imagePreviewList.scrollWidth;
+}
+
+async function uploadPendingImage(item, roomId, replyToId) {
+  const messageRef = doc(collection(db, 'messages'));
+  const storagePath = `chat-images/${me.uid}/${messageRef.id}.${item.ext}`;
+  const storageRef = ref(storage, storagePath);
   try {
-    const ext = validateImage(file, 5 * 1024 * 1024);
-    const messageRef = doc(collection(db, 'messages'));
-    storagePath = `chat-images/${me.uid}/${messageRef.id}.${ext}`;
-    const storageRef = ref(storage, storagePath);
-    await uploadBytes(storageRef, file, { contentType: file.type });
+    await new Promise((resolve, reject) => {
+      const task = uploadBytesResumable(storageRef, item.file, { contentType: item.file.type });
+      task.on('state_changed', (snap) => {
+        item.progress = snap.totalBytes ? Math.round((snap.bytesTransferred / snap.totalBytes) * 100) : 0;
+        renderImagePreview(imagePreviewStatus.textContent);
+      }, reject, resolve);
+    });
     const mediaUrl = await getDownloadURL(storageRef);
     await setDoc(messageRef, {
       senderUid: me.uid,
@@ -1932,19 +2124,74 @@ document.getElementById('imageInput').addEventListener('change', async (e) => {
       text: '',
       mediaUrl,
       storagePath,
-      replyToId: replyTo ? replyTo.id : null,
-      roomId: targetRoomId(),
+      replyToId: replyToId || null,
+      roomId,
       durationSec: null,
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
       linkPreview: null,
     });
-    cancelReply();
   } catch (err) {
-    if (storagePath) deleteObject(ref(storage, storagePath)).catch(() => {});
-    showAlert(friendlyError(err));
+    deleteObject(storageRef).catch(() => {});
+    throw err;
   }
+}
+
+async function sendPendingImages(onlyItems) {
+  if (sendingImages || !me) return;
+  const queue = (onlyItems || pendingImages)
+    .filter((x) => x.status === 'ready' || x.status === 'failed');
+  if (!queue.length) return;
+  sendingImages = true;
+  const roomId = targetRoomId(); // 資料夾入面照舊去主房；成批用同一個目標房
+  let replyToId = replyTo ? replyTo.id : null;
+  let sent = 0;
+  const failed = [];
+  try {
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i];
+      item.status = 'uploading';
+      item.error = '';
+      item.progress = 0;
+      renderImagePreview(`傳送緊第 ${i + 1}／${queue.length} 張…`);
+      try {
+        await uploadPendingImage(item, roomId, replyToId);
+        sent++;
+        if (replyToId) { replyToId = null; cancelReply(); } // 引用只跟第一張成功嘅相
+        if (item.url) URL.revokeObjectURL(item.url);
+        pendingImages = pendingImages.filter((x) => x.id !== item.id);
+      } catch (err) {
+        item.status = 'failed';
+        item.error = friendlyError(err);
+        failed.push(item);
+      }
+      renderImagePreview(`傳送緊 ${Math.min(i + 1, queue.length)}／${queue.length} 張…`);
+    }
+  } finally {
+    sendingImages = false;
+    if (failed.length) {
+      renderImagePreview(`已傳送 ${sent} 張，${failed.length} 張失敗，可以逐張重試或者移除。`);
+    } else if (pendingImages.length) {
+      renderImagePreview(`已傳送 ${sent} 張。`);
+    } else {
+      renderImagePreview('');
+    }
+  }
+}
+
+document.getElementById('imageBtn').addEventListener('click', () => {
+  document.getElementById('imageInput').click();
+});
+imagePreviewAddBtn.addEventListener('click', () => {
+  document.getElementById('imageInput').click();
+});
+imagePreviewCancelBtn.addEventListener('click', clearPendingImages);
+imagePreviewSendBtn.addEventListener('click', () => sendPendingImages());
+document.getElementById('imageInput').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  addPendingImages(files);
 });
 
 // ---------- 搜尋 ----------
@@ -2044,6 +2291,7 @@ document.getElementById('logoutBtn').addEventListener('click', async () => {
   list.innerHTML = '';
   usersById.clear();
   cancelReply();
+  clearPendingImages();
   await signOut(auth).catch(() => {});
   showAuth();
 });

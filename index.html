@@ -5,7 +5,7 @@
   <meta http-equiv="Cache-Control" content="no-cache">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>私人 Chatroom</title>
-  <link rel="stylesheet" href="style.css?v=2.4.7">
+  <link rel="stylesheet" href="style.css?v=2.4.8">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#00a884">
   <meta name="mobile-web-app-capable" content="yes">
@@ -17,9 +17,27 @@
 </head>
 <body>
   <div id="splash">
-    <img id="splashLogo" src="icon.svg" alt="CChat">
+    <!-- logo 唔預載 default icon：未確定用邊張之前透明留位，避免閃舊圖；
+         下面 inline script 一出畫面就讀 localStorage 快取，有新 icon 即刻用 -->
+    <img id="splashLogo" alt="CChat">
     <div id="splashName">CChat</div>
   </div>
+  <script>
+    (function () {
+      var img = document.getElementById('splashLogo');
+      var url = null;
+      var state = null;
+      try {
+        url = localStorage.getItem('cchatAppIconUrl');
+        state = localStorage.getItem('cchatAppIconState');
+      } catch (e) { /* localStorage 唔可用：留空，等 client 讀 settings 先顯示 */ }
+      if (!url && state !== 'default') return;
+      img.onload = function () { img.classList.add('show'); };
+      img.onerror = function () { img.classList.remove('show'); };
+      img.src = url || 'icon.svg';
+      if (img.complete && img.naturalWidth) img.classList.add('show');
+    })();
+  </script>
 
   <div class="wrap" id="authWrap" style="display:none">
     <div id="auth">
@@ -58,7 +76,7 @@
           <button type="button" id="backgroundBtn">對話背景</button>
           <button type="button" id="notifyBtn">開啟通知</button>
           <button type="button" id="foldersBtn">資料夾設定</button>
-          <a id="adminLink" href="admin.html?v=2.4.7" style="display:none">後台</a>
+          <a id="adminLink" href="admin.html?v=2.4.8" style="display:none">後台</a>
           <button type="button" id="logoutBtn" class="danger">登出</button>
         </div>
       </div>
@@ -93,13 +111,21 @@
       <button id="replyCancel" type="button">✕</button>
     </div>
 
-    <div id="emojiPanel"></div>
+    <!-- 相片預覽：影相／相簿揀相統一入呢度，確認先逐張傳送 -->
+    <div id="imagePreviewPanel" style="display:none">
+      <div id="imagePreviewList" aria-label="待傳送相片"></div>
+      <div id="imagePreviewStatus" role="status" aria-live="polite"></div>
+      <div id="imagePreviewActions">
+        <button type="button" id="imagePreviewCancel">取消全部</button>
+        <button type="button" id="imagePreviewAdd">＋ 再加相</button>
+        <button type="button" id="imagePreviewSend">傳送</button>
+      </div>
+    </div>
 
     <div id="inputBar">
       <div id="attachWrap">
         <button class="icon-btn" id="attachBtn" title="更多功能" aria-haspopup="true" aria-expanded="false">＋</button>
         <div id="attachMenu" style="display:none">
-          <button class="icon-btn" id="emojiBtn" title="表情">😊</button>
           <button class="icon-btn" id="imageBtn" title="傳相">📷</button>
           <button class="icon-btn" id="voiceBtn" title="語音訊息">🎤</button>
         </div>
@@ -135,9 +161,24 @@
     </div>
   </div>
 
-  <input type="file" id="imageInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
+  <input type="file" id="imageInput" accept="image/jpeg,image/png,image/gif,image/webp,image/heic,image/heif,.heic,.heif" multiple style="display:none">
   <input type="file" id="avatarInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
   <input type="file" id="backgroundInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
+
+  <!-- 長按訊息彈起式功能列表（bottom sheet） -->
+  <div id="msgSheetOverlay" style="display:none">
+    <div id="msgSheet" role="dialog" aria-modal="true" aria-label="訊息功能">
+      <div id="msgSheetDrag">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <div id="msgSheetSummary">
+          <div id="msgSheetSender"></div>
+          <div id="msgSheetText"></div>
+        </div>
+      </div>
+      <div id="msgSheetItems"></div>
+      <button type="button" id="msgSheetCancel">取消</button>
+    </div>
+  </div>
 
   <div id="modalOverlay" style="display:none">
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
@@ -194,6 +235,6 @@
     <img id="imageViewerImg" alt="圖片預覽">
   </div>
 
-  <script type="module" src="client.js?v=2.4.7"></script>
+  <script type="module" src="client.js?v=2.4.8"></script>
 </body>
 </html>

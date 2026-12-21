@@ -24,7 +24,7 @@ import {
   ref,
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { auth, db, storage, firebaseConfigReady, restGetDoc, restListCollection, restUploadStorage, restDeleteStorage, restSetDocWithServerTime, APP_VERSION } from './firebase-service.js?v=2.4.7';
+import { auth, db, storage, firebaseConfigReady, restGetDoc, restListCollection, restUploadStorage, restDeleteStorage, restSetDocWithServerTime, APP_VERSION } from './firebase-service.js?v=2.4.8';
 const versionEl = document.getElementById('versionText');
 if (versionEl) versionEl.textContent = 'v' + APP_VERSION;
 
@@ -351,6 +351,11 @@ document.getElementById('appIconBtn').addEventListener('click', async () => {
       restDeleteStorage(currentIconPath).catch(() => {});
     }
     currentIconPath = path;
+    // 即刻記低俾 splash 用，下次開 app 直接出新圖，唔閃 default
+    try {
+      localStorage.setItem('cchatAppIconUrl', iconUrl);
+      localStorage.setItem('cchatAppIconState', 'custom');
+    } catch { /* 唔記得都唔緊要，client listener 會補記 */ }
     const img = document.getElementById('appIconPreview');
     img.src = iconUrl; img.style.display = 'block';
     statusEl.textContent = '';
