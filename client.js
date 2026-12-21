@@ -31,7 +31,7 @@ import {
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
-import { auth, db, storage, functions, firebaseConfigReady } from './firebase-service.js?v=2.4.5';
+import { auth, db, storage, functions, firebaseConfigReady, restGetDoc } from './firebase-service.js?v=2.4.6';
 
 let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';
@@ -79,6 +79,17 @@ const list = document.getElementById('messages');
 const form = document.getElementById('input');
 const emojiPanel = document.getElementById('emojiPanel');
 const loginBtn = document.getElementById('loginBtn');
+const splash = document.getElementById('splash');
+let splashDone = false;
+function hideSplash() {
+  splashDone = true;
+  if (splash) splash.style.display = 'none';
+}
+// splash logo：優先用上次記低嘅 appIcon（後台上傳嗰張），未有就 icon.svg
+try {
+  const cachedIcon = localStorage.getItem('cchatAppIconUrl');
+  if (cachedIcon) document.getElementById('splashLogo').src = cachedIcon;
+} catch { /* localStorage 唔可用就用預設 logo */ }
 
 const IMAGE_TYPES = {
   'image/jpeg': 'jpg',
@@ -142,6 +153,7 @@ function friendlyError(err) {
 }
 
 function showAuth() {
+  hideSplash();
   authWrap.style.display = 'flex';
   chatWrap.style.display = 'none';
   configBox.style.display = firebaseConfigReady ? 'none' : 'block';
@@ -211,6 +223,7 @@ function enterChat() {
   pinIndex = 0;
   const roomParam = new URLSearchParams(location.search).get('room');
   currentView = roomParam && roomParam !== 'main' ? { kind: 'room', id: roomParam } : { kind: 'main' };
+  hideSplash();
   authWrap.style.display = 'none';
   chatWrap.style.display = 'flex';
   document.getElementById('adminLink').style.display = me.role === 'admin' ? 'block' : 'none';
@@ -286,7 +299,7 @@ function enterChat() {
 
   unsubscribers.push(onSnapshot(collection(db, 'rooms'), (snap) => {
     topicRooms = new Map();
-    snap.forEach((d) => topicRooms.set(d.id, { id: d.id, name: d.data().name || '主題房' }));
+    snap.forEach((d) => topicRooms.set(d.id, { id: d.id, name: d.data().name || '雜物房' }));
     if (currentView.kind === 'room' && !topicRooms.has(currentView.id)) currentView = { kind: 'main' };
     updateHeaderTitle();
     renderRoomList();
@@ -345,6 +358,7 @@ function enterChat() {
     if (snap.exists() && snap.data().iconUrl) {
       document.getElementById('appleTouchIcon').href = snap.data().iconUrl;
       document.getElementById('favicon').href = snap.data().iconUrl;
+      try { localStorage.setItem('cchatAppIconUrl', snap.data().iconUrl); } catch { /* 唔記得都唔緊要 */ }
     }
   }, () => {}));
   refreshPushSubscription();
@@ -802,7 +816,7 @@ document.getElementById('roomName').addEventListener('click', async () => {
   if (currentView.kind === 'folder') { showAlert('呢個係資料夾，喺設定入面「資料夾設定」改名'); return; }
   if (currentView.kind === 'room') {
     const room = topicRooms.get(currentView.id);
-    const nextRoom = await showPrompt('改主題房名做咩？', room ? room.name : '');
+    const nextRoom = await showPrompt('改雜物房名做咩？', room ? room.name : '');
     if (nextRoom === null) return;
     const trimmedRoom = nextRoom.trim();
     if (!trimmedRoom || trimmedRoom.length > 50) { showAlert('房名要 1 至 50 個字'); return; }
@@ -900,7 +914,7 @@ function msgInView(msg, view) {
 }
 function viewTitle(view) {
   if (view.kind === 'main') return roomName;
-  if (view.kind === 'room') { const r = topicRooms.get(view.id); return r ? r.name : '主題房'; }
+  if (view.kind === 'room') { const r = topicRooms.get(view.id); return r ? r.name : '雜物房'; }
   const f = folderById(view.id); return '📁 ' + (f ? f.name : '資料夾');
 }
 function updateHeaderTitle() {
@@ -1178,7 +1192,12 @@ function buildRow(msg, showTime) {
     const read = isReadByOther(msg);
     const r = document.createElement('span');
     r.className = 'read' + (read ? ' read-done' : '');
-    r.textContent = read ? '✓✓' : '✓';
+    if (read) {
+      // 雙剔痴埋一齊（兩個剔重疊，好似 WhatsApp 咁）
+      r.innerHTML = '<svg class="double-tick" viewBox="0 0 18 11" aria-hidden="true"><path d="M1 6.2 4.4 9.6 11 2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 6.2 10.4 9.6 17 2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    } else {
+      r.textContent = '✓';
+    }
     r.title = read ? '已讀' : '未讀';
     meta.appendChild(r);
   }
@@ -1579,13 +1598,28 @@ async function handleAuthUser(user) {
   }
 
   try {
-    const profileSnap = await getDoc(doc(db, 'members', user.uid));
-    if (!profileSnap.exists()) {
-      throw new Error(`登入成功，但 Firestore members 未有你嘅 profile。請管理員用 UID ${user.uid} 建立 members 文件，或者檢查 Security Rules 有冇 publish。`);
+    let profile;
+    try {
+      const profileSnap = await Promise.race([
+        getDoc(doc(db, 'members', user.uid)),
+        new Promise((_, reject) => setTimeout(
+          () => reject(Object.assign(new Error('SDK 讀取逾時'), { code: 'cchat/timeout' })), 6000)),
+      ]);
+      if (!profileSnap.exists()) {
+        throw Object.assign(new Error(`登入成功，但 Firestore members 未有你嘅 profile。請管理員用 UID ${user.uid} 建立 members 文件，或者檢查 Security Rules 有冇 publish。`), { code: 'cchat/no-profile' });
+      }
+      profile = profileSnap.data();
+    } catch (sdkErr) {
+      if (sdkErr && sdkErr.code === 'cchat/no-profile') throw sdkErr;
+      // SDK channel/cache 卡住：用 REST 後備，唔好卡喺登入頁。
+      const rest = await restGetDoc('members/' + user.uid);
+      if (!rest.exists) {
+        throw Object.assign(new Error(`登入成功，但 Firestore members 未有你嘅 profile。請管理員用 UID ${user.uid} 建立 members 文件，或者檢查 Security Rules 有冇 publish。`), { code: 'cchat/no-profile' });
+      }
+      profile = rest.data;
     }
-    const profile = profileSnap.data();
     if (!profile.username || !['admin', 'user'].includes(profile.role)) {
-      throw new Error('members profile 格式唔正確：username 要有值，role 只可以係 admin 或 user。');
+      throw Object.assign(new Error('members profile 格式唔正確：username 要有值，role 只可以係 admin 或 user。'), { code: 'cchat/bad-profile' });
     }
     me = {
       uid: user.uid,
@@ -1602,16 +1636,27 @@ async function handleAuthUser(user) {
   } catch (err) {
     me = null;
     showAuth();
-    document.getElementById('loginError').textContent = err.message || friendlyError(err);
-    await signOut(auth).catch(() => {});
+    const code = err && err.code ? '（' + err.code + '）' : '';
+    document.getElementById('loginError').textContent =
+      (err.message || friendlyError(err)) + code + ' 請重新整理頁面再試。';
+    // 暫時性錯誤（網絡／逾時／權限驗證）唔好登出，保留登入狀態俾用戶重試；
+    // 只有 profile 真係唔存在或者格式錯先登出。
+    if (err && (err.code === 'cchat/no-profile' || err.code === 'cchat/bad-profile')) {
+      await signOut(auth).catch(() => {});
+    }
   }
 }
 
-showAuth();
 watchRoomName();
-if (firebaseConfigReady) {
+if (!firebaseConfigReady) {
+  showAuth();
+} else {
   loginBtn.disabled = true;
   loginBtn.textContent = '載入緊…';
+  // 開 app 先停喺 splash 等 auth 狀態：session 未斷直接入聊天室（skip login page，
+  // 唔閃登入頁），冇 session 先 showAuth。10 秒都未有結果就先去登入頁，
+  // 唔無限卡 splash；之後 auth 有結果仍然會入聊天室，暫時錯誤唔自動登出。
+  setTimeout(() => { if (!splashDone) showAuth(); }, 10000);
   onAuthStateChanged(auth, async (user) => {
     await handleAuthUser(user);
     loginBtn.disabled = false;
@@ -1619,7 +1664,7 @@ if (firebaseConfigReady) {
   });
 }
 
-// ---------- v2.4.0：房間列表／主題房／資料夾 ----------
+// ---------- v2.4.0：房間列表／雜物房／資料夾 ----------
 function unreadCountFor(view) {
   if (!me) return 0;
   return [...messages.values()].filter((msg) => (
@@ -1655,11 +1700,11 @@ function renderRoomList() {
   };
   addItem({ kind: 'main' }, roomName, '主房');
   [...topicRooms.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-HK'))
-    .forEach((room) => addItem({ kind: 'room', id: room.id }, room.name, '主題房'));
+    .forEach((room) => addItem({ kind: 'room', id: room.id }, room.name, '雜物房'));
   folderList.forEach((folder) => addItem({ kind: 'folder', id: folder.id }, '📁 ' + folder.name, '資料夾'));
 }
 async function ensureViewLoaded() {
-  // 房入面載入咗嘅訊息太少就向舊方向掃描載入（資料夾同主題房都適用，包括舊訊息）。
+  // 房入面載入咗嘅訊息太少就向舊方向掃描載入（資料夾同雜物房都適用，包括舊訊息）。
   let guard = 0;
   while (sortedMessages().length < 50 && hasMoreOlder && guard < 20) {
     guard += 1;
@@ -1689,7 +1734,7 @@ document.getElementById('roomsDrawer').addEventListener('click', (e) => {
 });
 document.getElementById('newRoomBtn').addEventListener('click', async () => {
   if (!me) return;
-  const name = await showPrompt('新主題房叫咩名？', '');
+  const name = await showPrompt('新雜物房叫咩名？', '');
   if (name === null) return;
   const trimmed = name.trim();
   if (!trimmed || trimmed.length > 50) { showAlert('房名要 1 至 50 個字'); return; }

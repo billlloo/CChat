@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// 只容許 Bill 同 Annb 兩個 Firebase Authentication UID 存取。
+// 只容許兩位成員嘅 Firebase Authentication UID 存取。
 service firebase.storage {
   match /b/{bucket}/o {
     function isAllowedUser() {

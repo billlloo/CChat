@@ -172,7 +172,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 主題房（side chat）。主房係虛擬嘅 'main'，唔入呢個 collection。
+    // 雜物房（side chat）。主房係虛擬嘅 'main'，唔入呢個 collection。
     match /rooms/{roomId} {
       allow get, list: if isMember();
       allow create: if isMember()

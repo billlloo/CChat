@@ -60,7 +60,8 @@
     .quote .q-sender { font-weight: 600; color: #008069; }
     .quote .q-text { color: #667781; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .meta-line { display: flex; justify-content: flex-end; align-items: center; gap: 5px; margin-top: 3px; font-size: 11px; color: #8696a0; }
-    .meta-line .read { font-size: 13px; letter-spacing: -3px; padding-right: 3px; color: #8696a0; }
+    .meta-line .read { font-size: 13px; color: #8696a0; display: inline-flex; align-items: center; }
+    .meta-line .double-tick { width: 18px; height: 11px; display: block; }
     .meta-line .read.read-done { color: #53bdeb; }
     .meta-line .edited { font-size: 11px; }
     .actions { display: none; gap: 4px; margin-top: 4px; }
@@ -177,7 +178,8 @@
 .voice-row { display: flex; align-items: center; gap: 8px; min-width: 180px; }
 .voice-row audio { max-width: 210px; height: 36px; }
 .voice-dur { font-size: 12px; color: #667781; white-space: nowrap; }
-#foldersList { margin-bottom: 12px; }
+#foldersList { margin-bottom: 12px; max-height: 46dvh; overflow-y: auto; scrollbar-gutter: stable; padding-right: 2px; }
+#foldersOverlay .modal-card { max-height: calc(100dvh - 44px); overflow-y: auto; scrollbar-gutter: stable; }
 .domain-row { display: flex; align-items: center; gap: 8px; padding: 9px 4px; border-bottom: 1px solid #f0f0f0; font-size: 15px; }
 .domain-row span { flex: 1; }
 .domain-row button { border: none; background: #fdecea; color: #c62828; border-radius: 999px; padding: 5px 12px; font-size: 13px; }
@@ -200,3 +202,8 @@
 
     #attachWrap { position: relative; flex-shrink: 0; }
     #attachMenu { position: absolute; left: 0; bottom: calc(100% + 10px); display: flex; gap: 8px; padding: 8px; background: #fff; border: 1px solid #e5e7eb; border-radius: 999px; box-shadow: 0 10px 30px rgba(0,0,0,.16); z-index: 20; }
+
+/* v2.4.6：開 app splash（等 auth 狀態，唔閃登入頁） */
+#splash { position: fixed; inset: 0; z-index: 1200; background: #efeae2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+#splashLogo { width: 112px; height: 112px; border-radius: 26px; object-fit: cover; box-shadow: 0 12px 32px rgba(0,0,0,.16); }
+#splashName { font-size: 20px; font-weight: 700; color: #008069; letter-spacing: .04em; }

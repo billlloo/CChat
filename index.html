@@ -2,9 +2,10 @@
 <html lang="zh-HK">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Cache-Control" content="no-cache">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>私人 Chatroom</title>
-  <link rel="stylesheet" href="style.css?v=2.4.5">
+  <link rel="stylesheet" href="style.css?v=2.4.6">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#00a884">
   <meta name="mobile-web-app-capable" content="yes">
@@ -12,9 +13,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="CChat">
   <link rel="apple-touch-icon" id="appleTouchIcon" href="icon.svg">
-  <link rel="icon" id="favicon" href="icon.svg">
+  <link rel="icon" type="image/svg+xml" id="favicon" href="icon.svg">
 </head>
 <body>
+  <div id="splash">
+    <img id="splashLogo" src="icon.svg" alt="CChat">
+    <div id="splashName">CChat</div>
+  </div>
+
   <div class="wrap" id="authWrap" style="display:none">
     <div id="auth">
       <h1 id="authTitle">私人 Chatroom</h1>
@@ -52,7 +58,7 @@
           <button type="button" id="backgroundBtn">對話背景</button>
           <button type="button" id="notifyBtn">開啟通知</button>
           <button type="button" id="foldersBtn">資料夾設定</button>
-          <a id="adminLink" href="admin.html" style="display:none">後台</a>
+          <a id="adminLink" href="admin.html?v=2.4.6" style="display:none">後台</a>
           <button type="button" id="logoutBtn" class="danger">登出</button>
         </div>
       </div>
@@ -107,9 +113,9 @@
 
   <div id="roomsDrawer" style="display:none">
     <div id="roomsPanel">
-      <div class="rooms-head"><span>房間</span><button type="button" id="roomsClose">✕</button></div>
+      <div class="rooms-head"><span>房間列表</span><button type="button" id="roomsClose">✕</button></div>
       <div id="roomsList"></div>
-      <button type="button" id="newRoomBtn">＋ 開新主題房</button>
+      <button type="button" id="newRoomBtn">＋ 開新雜物房</button>
     </div>
   </div>
 
@@ -183,6 +189,6 @@
     <img id="imageViewerImg" alt="圖片預覽">
   </div>
 
-  <script type="module" src="client.js?v=2.4.5"></script>
+  <script type="module" src="client.js?v=2.4.6"></script>
 </body>
 </html>

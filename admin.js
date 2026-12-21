@@ -24,7 +24,9 @@ import {
   ref,
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { auth, db, storage, firebaseConfigReady } from './firebase-service.js?v=2.4.5';
+import { auth, db, storage, firebaseConfigReady, restGetDoc, restListCollection, APP_VERSION } from './firebase-service.js?v=2.4.6';
+const versionEl = document.getElementById('versionText');
+if (versionEl) versionEl.textContent = 'v' + APP_VERSION;
 
 let me = null;
 
@@ -48,12 +50,17 @@ function formatLastSeen(value) {
 }
 
 async function loadUsers() {
-  const snap = await readCollectionLayered(collection(db, 'members'));
   const tbody = document.getElementById('userRows');
   tbody.innerHTML = '';
-
-  const users = [];
-  snap.forEach((memberDoc) => users.push({ uid: memberDoc.id, ...memberDoc.data() }));
+  let users;
+  try {
+    users = (await restListCollection('members')).map((d) => ({ uid: d.id, ...d.data }));
+    if (!users.length) throw Object.assign(new Error('REST 用戶一覽係空'), { code: 'rest/empty' });
+  } catch (restErr) {
+    const snap = await readCollectionLayered(collection(db, 'members'));
+    users = [];
+    snap.forEach((memberDoc) => users.push({ uid: memberDoc.id, ...memberDoc.data() }));
+  }
   users.sort((a, b) => String(a.username || '').localeCompare(String(b.username || ''), 'zh-HK'));
 
   users.forEach((user) => {
@@ -234,12 +241,28 @@ if (!firebaseConfigReady) {
       return;
     }
     try {
-      const profileSnap = await readDocLayered(doc(db, 'members', user.uid), '讀取用戶資料');
-      if (!profileSnap.exists()) {
-        deny(`Firestore members 未有你嘅 profile。你的 UID：${user.uid}`);
-        return;
+      let profile;
+      try {
+        const rest = await restGetDoc('members/' + user.uid);
+        if (!rest.exists) {
+          deny(`Firestore members 未有你嘅 profile。你的 UID：${user.uid}`);
+          return;
+        }
+        profile = rest.data;
+      } catch (restErr) {
+        const profileSnap = await readDocLayered(doc(db, 'members', user.uid), '讀取用戶資料')
+          .catch((sdkErr) => {
+            const e = new Error('讀取用戶資料失敗（REST：' + (restErr.code || restErr.message)
+              + '；SDK：' + (sdkErr.code || sdkErr.message) + '），請重新載入。');
+            e.code = 'rest+sdk-failed';
+            throw e;
+          });
+        if (!profileSnap.exists()) {
+          deny(`Firestore members 未有你嘅 profile。你的 UID：${user.uid}`);
+          return;
+        }
+        profile = profileSnap.data();
       }
-      const profile = profileSnap.data();
       me = { uid: user.uid, username: profile.username, role: profile.role };
       if (me.role !== 'admin') {
         deny('需要管理員權限先入到呢頁。');
