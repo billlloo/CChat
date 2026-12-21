@@ -31,7 +31,7 @@ import {
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
-import { auth, db, storage, functions, firebaseConfigReady } from './firebase-service.js?v=2.4.4';
+import { auth, db, storage, functions, firebaseConfigReady } from './firebase-service.js?v=2.4.5';
 
 let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';

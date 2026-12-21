@@ -14,7 +14,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app-check.js';
 import { firebaseConfig, firebaseConfigReady } from './firebase-config.js';
 
-export const APP_VERSION = '2.4.4';
+export const APP_VERSION = '2.4.5';
 export { firebaseConfigReady };
 
 export const app = firebaseConfigReady ? initializeApp(firebaseConfig) : null;

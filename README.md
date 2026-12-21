@@ -1,4 +1,4 @@
-# CChat — 私人 Chatroom v2.4.4
+# CChat — 私人 Chatroom v2.4.5
 
 兩個人用嘅私人聊天室。前端係靜態網站，部署喺 GitHub Pages；登入、訊息同圖片分別用 Firebase Authentication、Cloud Firestore 同 Cloud Storage。舊訊息唔遷移，呢個版本由零開始。
 
@@ -218,3 +218,7 @@ Firestore 入面要有兩個 `members` 文件，聊天室先會認得邊個係�
 - 兩個帳號建立好之後，記得關閉公開註冊。
 - 唔好用 Test mode rules 上線。
 - 定期睇 Firebase **Usage and billing**；預算提示唔等於用量上限。
+
+## v2.4.5
+
+- 修後台「讀取用戶資料逾時」：admin 讀取改分層（cache 優先 → server retry → onSnapshot 後備），避開導航後 persistent cache multi-tab lock 令 getDoc 等 server 確認 hang；錯誤訊息顯示各層 error code。

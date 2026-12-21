@@ -5,7 +5,12 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromCache,
+  getDocFromServer,
   getDocs,
+  getDocsFromCache,
+  getDocsFromServer,
+  onSnapshot,
   limit,
   orderBy,
   query,
@@ -19,7 +24,7 @@ import {
   ref,
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { auth, db, storage, firebaseConfigReady } from './firebase-service.js?v=2.4.4';
+import { auth, db, storage, firebaseConfigReady } from './firebase-service.js?v=2.4.5';
 
 let me = null;
 
@@ -30,7 +35,8 @@ function friendlyError(err) {
   if (err && err.code === 'storage/unauthorized') {
     return '有圖片刪唔到：請檢查 Storage Rules 入面管理員 UID 有冇填啱。';
   }
-  return (err && err.message) || '出錯';
+  const code = err && err.code ? '（' + err.code + '）' : '';
+  return ((err && err.message) || '出錯') + code;
 }
 
 function formatLastSeen(value) {
@@ -42,7 +48,7 @@ function formatLastSeen(value) {
 }
 
 async function loadUsers() {
-  const snap = await getDocs(collection(db, 'members'));
+  const snap = await readCollectionLayered(collection(db, 'members'));
   const tbody = document.getElementById('userRows');
   tbody.innerHTML = '';
 
@@ -159,6 +165,66 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
+function timeoutError(label, ms) {
+  const err = new Error(label + '逾時（' + Math.round(ms / 1000) + ' 秒）');
+  err.code = 'cchat/timeout';
+  return err;
+}
+function raceTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(timeoutError(label, ms)), ms)),
+  ]);
+}
+// 後台讀取分層：先 cache（主頁已載入 members，cache 即有，唔使等 server channel；
+// 導航後舊頁可能喺 bfcache 揸住 persistent cache multi-tab lock，getDoc 等 server
+// 確認會 hang），cache 冇先去 server（retry 一次），最後 onSnapshot 後備。
+// 全部失敗先報錯，並帶齊各層 error code 方便診斷。
+async function readDocLayered(ref, label) {
+  const codes = [];
+  try {
+    const cached = await raceTimeout(getDocFromCache(ref), 3000, label + '（cache）');
+    if (cached.exists()) return cached;
+    codes.push('cache:empty');
+  } catch (err) { codes.push('cache:' + (err.code || err.message)); }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await raceTimeout(getDocFromServer(ref), 15000, label + '（server）');
+    } catch (err) {
+      codes.push('server' + (attempt + 1) + ':' + (err.code || err.message));
+      if (err && err.code === 'permission-denied') break;
+    }
+  }
+  try {
+    return await raceTimeout(new Promise((resolve, reject) => {
+      const unsub = onSnapshot(ref, (snap) => { unsub(); resolve(snap); },
+        (err) => { unsub(); reject(err); });
+    }), 10000, label + '（snapshot）');
+  } catch (err) { codes.push('snapshot:' + (err.code || err.message)); }
+  const err = new Error(label + '失敗，請重新載入。');
+  err.code = codes.join(' / ');
+  throw err;
+}
+async function readCollectionLayered(colRef) {
+  const codes = [];
+  try {
+    const cached = await raceTimeout(getDocsFromCache(colRef), 3000, '讀取用戶一覽（cache）');
+    if (!cached.empty) return cached;
+    codes.push('cache:empty');
+  } catch (err) { codes.push('cache:' + (err.code || err.message)); }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await raceTimeout(getDocsFromServer(colRef), 15000, '讀取用戶一覽（server）');
+    } catch (err) {
+      codes.push('server' + (attempt + 1) + ':' + (err.code || err.message));
+      if (err && err.code === 'permission-denied') break;
+    }
+  }
+  const err = new Error('讀取用戶一覽失敗，請重新載入。');
+  err.code = codes.join(' / ');
+  throw err;
+}
+
 if (!firebaseConfigReady) {
   deny('未完成 Firebase 設定：firebase-config.js 入面仲係範例值。');
 } else {
@@ -168,7 +234,7 @@ if (!firebaseConfigReady) {
       return;
     }
     try {
-      const profileSnap = await withTimeout(getDoc(doc(db, 'members', user.uid)), 10000, '讀取用戶資料');
+      const profileSnap = await readDocLayered(doc(db, 'members', user.uid), '讀取用戶資料');
       if (!profileSnap.exists()) {
         deny(`Firestore members 未有你嘅 profile。你的 UID：${user.uid}`);
         return;
@@ -182,7 +248,7 @@ if (!firebaseConfigReady) {
       hideLoading();
       document.getElementById('denied').style.display = 'none';
       document.getElementById('admin').style.display = 'block';
-      await withTimeout(loadUsers(), 10000, '讀取用戶一覽');
+      await loadUsers();
       await loadAppIcon();
     } catch (err) {
       deny(friendlyError(err));
