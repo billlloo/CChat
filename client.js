@@ -31,7 +31,7 @@ import {
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
-import { auth, db, storage, functions, firebaseConfigReady, restGetDoc } from './firebase-service.js?v=2.4.6';
+import { auth, db, storage, functions, firebaseConfigReady, restGetDoc, restListCollection, restQueryMessages } from './firebase-service.js?v=2.4.7';
 
 let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';
@@ -66,6 +66,17 @@ let membersLoadedFromServer = false;
 let backgroundMigrated = false;
 let pinnedMessages = new Map();
 let pinIndex = 0;
+// v2.4.7 主頁初始載入看門狗：SDK listener 卡住（後台返嚟 channel/cache lock）嗰陣
+// 唔好靜默停喺預設房名/「?」頭像/冇訊息，改用 REST 攞初始數據，listener 繼續等即時更新。
+let sdkInitialLoaded = { members: false, messages: false, room: false, rooms: false, folders: false, pins: false, background: false, appIcon: false };
+let initialDataLoaded = { members: false, messages: false, room: false };
+let loadGeneration = 0;
+let loadStatusTimer = null;
+let loadWatchdogTimer = null;
+let restFallbackRunning = false;
+let restFallbackState = 'idle'; // idle | running | ok | error
+let restFallbackError = '';
+let oldestRestMs = null;
 const VAPID_PUBLIC_KEY = 'BI44iZDs4vm-guu8hX38Ktp6Z08low5AaAOF9MWt2C0IZ0H321hznePxKnChmojp4lhZihBX5WIoTXiTS-xSagY';
 const renderedDays = new Map(); // dayKey -> el
 const readQueue = new Set();
@@ -106,6 +117,8 @@ function syncViewportHeight() {
   const vv = window.visualViewport;
   if (!vv) return;
   fullHeight = Math.max(fullHeight, window.innerHeight);
+  document.documentElement.style.setProperty('--vv-top', vv.offsetTop + 'px');
+  document.documentElement.style.setProperty('--vv-height', vv.height + 'px');
   const wraps = document.querySelectorAll('.wrap');
   if (vv.height < fullHeight - 50) {
     wraps.forEach((w) => { w.style.height = vv.height + 'px'; });
@@ -121,6 +134,33 @@ if (window.visualViewport) {
 window.addEventListener('resize', syncViewportHeight);
 window.addEventListener('orientationchange', syncViewportHeight);
 syncViewportHeight();
+// 鍵盤彈出後，將聚焦緊嘅彈窗輸入框捲到可見（卡內部捲動，文件唔捲）
+document.addEventListener('focusin', (e) => {
+  const el = e.target;
+  if (!el || !el.closest || !el.closest('#modalOverlay, .panel-overlay')) return;
+  setTimeout(() => {
+    syncViewportHeight();
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, 320);
+});
+
+// ---------- 鎖死縮放 ----------
+// 唔靠 user-scalable=no（iOS 會忽略，兼影響無障礙）：
+// CSS touch-action: pan-y（見 style.css）已經唔俾瀏覽器處理 pinch／double-tap zoom，
+// 呢度再攔截 iOS Safari 嘅 gesture 事件同雙指 touchmove 做雙重保險。
+// 圖片全屏 lightbox 豁免，保留放大睇圖。
+function inImageViewer(e) {
+  return !!(e.target && e.target.closest && e.target.closest('#imageViewer'));
+}
+['gesturestart', 'gesturechange', 'gestureend'].forEach((type) => {
+  document.addEventListener(type, (e) => {
+    if (!inImageViewer(e)) e.preventDefault();
+  }, { passive: false });
+});
+document.addEventListener('touchmove', (e) => {
+  if (e.touches && e.touches.length > 1 && !inImageViewer(e)) e.preventDefault();
+}, { passive: false });
+
 
 form.addEventListener('focus', () => {
   setTimeout(() => { list.scrollTop = list.scrollHeight; }, 300);
@@ -161,6 +201,16 @@ function showAuth() {
 }
 
 function stopChatListeners() {
+  loadGeneration += 1;
+  if (loadStatusTimer) clearTimeout(loadStatusTimer);
+  if (loadWatchdogTimer) clearTimeout(loadWatchdogTimer);
+  loadStatusTimer = null;
+  loadWatchdogTimer = null;
+  restFallbackRunning = false;
+  restFallbackState = 'idle';
+  restFallbackError = '';
+  const statusBar = document.getElementById('chatLoadStatus');
+  if (statusBar) statusBar.style.display = 'none';
   unsubscribers.forEach((unsubscribe) => {
     try { unsubscribe(); } catch { /* 已停止 */ }
   });
@@ -185,9 +235,13 @@ function watchRoomName() {
   onSnapshot(
     doc(db, 'settings', 'room'),
     (snap) => {
+      sdkInitialLoaded.room = true;
+      initialDataLoaded.room = true;
       if (snap.exists()) setRoomName(snap.data().roomName);
+      updateHeaderTitle();
+      updateChatLoadStatus();
     },
-    () => { /* 未建立 settings/room 或未 publish rules 時保留預設名 */ },
+    () => { /* 未建立 settings/room 或未 publish rules 時保留預設名；看門狗會用 REST 再試 */ },
   );
 }
 
@@ -199,6 +253,238 @@ async function heartbeat() {
     // 心跳失敗唔好打擾用戶；下一個週期會再試。
   }
 }
+
+// ---------- v2.4.7：主頁初始載入看門狗 + REST 後備 ----------
+// 背景：後台返聊天室嗰陣，舊頁可能喺 bfcache 揸住 persistent cache multi-tab lock，
+// 或者 SDK channel 卡住，members/settings/messages 嘅 onSnapshot 永遠唔回調又唔報錯，
+// 畫面就靜默停喺預設房名、「?」頭像、「等緊另一位用戶加入」、冇訊息（背景圖嚟自
+// profile 舊欄位所以仲喺度）。修法揀 REST 後備而唔係自動 reload：reload 可能再卡
+// 同一個 lock，仲有無限 loop 風險；REST 唔經 SDK cache/channel，登入 token +
+// App Check 照過 Rules，攞到初始數據即刻渲染，listener 繼續等即時更新，
+// 恢復咗就自動接手。代價：REST 係一次性快照，listener 未恢復期間新訊息唔會即時到，
+// 狀態列會講明，唔扮即時。
+function coreSdkLoaded() {
+  return sdkInitialLoaded.members && sdkInitialLoaded.messages && sdkInitialLoaded.room;
+}
+function coreDataLoaded() {
+  return initialDataLoaded.members && initialDataLoaded.messages && initialDataLoaded.room;
+}
+function updateChatLoadStatus() {
+  const bar = document.getElementById('chatLoadStatus');
+  if (!bar || !me) return;
+  const text = document.getElementById('chatLoadStatusText');
+  const retry = document.getElementById('chatLoadRetry');
+  if (coreSdkLoaded()) { bar.style.display = 'none'; return; }
+  if (restFallbackState === 'error' && !coreDataLoaded()) {
+    bar.className = 'error';
+    text.textContent = '載入對話失敗' + (restFallbackError ? '（' + restFallbackError + '）' : '') + '，請檢查網絡後重新載入。';
+    retry.style.display = '';
+    bar.style.display = 'flex';
+  } else if (restFallbackState === 'running') {
+    bar.className = '';
+    text.textContent = '連接慢，改用後備方式載入對話緊…';
+    retry.style.display = 'none';
+    bar.style.display = 'flex';
+  } else if (coreDataLoaded()) {
+    // REST 已攞到初始數據，但 SDK 即時連接未恢復：講明唔係即時，唔靜默扮正常。
+    bar.className = '';
+    text.textContent = '已載入對話；即時更新連接緊，新訊息可能要重新載入先見到。';
+    retry.style.display = '';
+    bar.style.display = 'flex';
+  }
+  // 未到顯示門檻（入房後 0.8 秒內）唔出狀態列，避免正常載入閃一下。
+}
+function applyMembers(nextUsers, fromCache) {
+  const profileSignature = (users) => [...users.values()]
+    .map((u) => `${u.uid}|${u.username}|${u.role}|${u.avatarUrl || ''}|${u.backgroundUrl || ''}`)
+    .sort()
+    .join('\n');
+  const profileChanged = profileSignature(usersById) !== profileSignature(nextUsers);
+  usersById = nextUsers;
+  initialDataLoaded.members = true;
+  const updatedMe = usersById.get(me.uid);
+  if (updatedMe) {
+    me = { ...me, ...updatedMe };
+    document.getElementById('adminLink').style.display = me.role === 'admin' ? 'block' : 'none';
+    renderPartnerAvatar();
+    applyBackground();
+  }
+  renderPresence();
+  if (profileChanged) renderAll();
+  if (!fromCache) {
+    membersLoadedFromServer = true;
+    maybeMigrateBackground();
+  }
+  updateChatLoadStatus();
+}
+function memberRecord(id, data) {
+  return {
+    uid: id,
+    username: data.username || '用戶',
+    role: data.role || 'user',
+    avatarUrl: data.avatarUrl || null,
+    avatarPath: data.avatarPath || null,
+    backgroundUrl: data.backgroundUrl || null,
+    backgroundPath: data.backgroundPath || null,
+    lastSeenAt: data.lastSeenAt || null,
+  };
+}
+async function runRestInitialFallback(generation) {
+  if (!me || restFallbackRunning || generation !== loadGeneration) return;
+  restFallbackRunning = true;
+  restFallbackState = 'running';
+  restFallbackError = '';
+  updateChatLoadStatus();
+  const tasks = [];
+  if (!sdkInitialLoaded.members) {
+    tasks.push(restListCollection('members').then((docs) => {
+      if (generation !== loadGeneration) return;
+      applyMembers(new Map(docs.map((d) => [d.id, memberRecord(d.id, d.data)])), false);
+    }));
+  }
+  if (!sdkInitialLoaded.messages) {
+    tasks.push(restQueryMessages({ limit: 200 }).then((docs) => {
+      if (generation !== loadGeneration) return;
+      docs.forEach((d) => messages.set(d.id, normalizeMessage(d.id, d.data)));
+      initialDataLoaded.messages = true;
+      if (!initialMessagesLoaded) {
+        initialMessagesLoaded = true;
+        hasMoreOlder = docs.length === 200;
+        const oldest = docs.length ? normalizeMessage(docs[docs.length - 1].id, docs[docs.length - 1].data) : null;
+        oldestRestMs = oldest ? oldest.createdAtMs : null;
+      }
+      renderAll();
+      queueMissingPreviews();
+      updateChatLoadStatus();
+    }));
+  }
+  if (!sdkInitialLoaded.room) {
+    tasks.push(restGetDoc('settings/room').then((rest) => {
+      if (generation !== loadGeneration) return;
+      initialDataLoaded.room = true;
+      if (rest.exists) setRoomName(rest.data.roomName);
+      updateHeaderTitle();
+      updateChatLoadStatus();
+    }));
+  }
+  if (!sdkInitialLoaded.rooms) {
+    tasks.push(restListCollection('rooms').then((docs) => {
+      if (generation !== loadGeneration) return;
+      topicRooms = new Map(docs.map((d) => [d.id, { id: d.id, name: d.data.name || '雜物房' }]));
+      if (currentView.kind === 'room' && !topicRooms.has(currentView.id)) currentView = { kind: 'main' };
+      updateHeaderTitle();
+      renderRoomList();
+      renderAll();
+    }));
+  }
+  if (!sdkInitialLoaded.folders) {
+    tasks.push(restGetDoc('settings/folders').then((rest) => {
+      if (generation !== loadGeneration || !rest.exists || !Array.isArray(rest.data.folders)) return;
+      folderList = rest.data.folders;
+      foldersMigrated = true;
+      if (currentView.kind === 'folder' && !folderList.some((f) => f.id === currentView.id)) {
+        currentView = { kind: 'main' };
+        updateHeaderTitle();
+      }
+      renderRoomList();
+      renderFoldersPanel();
+      renderAll();
+    }));
+  }
+  if (!sdkInitialLoaded.pins) {
+    tasks.push(restGetDoc('settings/pins').then(async (rest) => {
+      if (generation !== loadGeneration) return;
+      pinnedIds = rest.exists && Array.isArray(rest.data.messageIds) ? rest.data.messageIds.slice(0, 3) : [];
+      pinIndex = Math.min(pinIndex, Math.max(0, pinnedIds.length - 1));
+      const next = new Map();
+      for (const id of pinnedIds) {
+        if (messages.has(id)) { next.set(id, messages.get(id)); continue; }
+        try {
+          const msgRest = await restGetDoc('messages/' + id);
+          if (msgRest.exists) next.set(id, normalizeMessage(id, msgRest.data));
+        } catch { /* 讀唔到就當已刪除顯示 */ }
+      }
+      if (generation !== loadGeneration) return;
+      pinnedMessages = next;
+      renderPinBar();
+      renderAll();
+    }));
+  }
+  if (!sdkInitialLoaded.background) {
+    tasks.push(restGetDoc('settings/background').then((rest) => {
+      if (generation !== loadGeneration) return;
+      sharedBackgroundExists = rest.exists;
+      sharedBackgroundChecked = true;
+      if (rest.exists) {
+        sharedBackground = {
+          backgroundUrl: rest.data.backgroundUrl || null,
+          backgroundPath: rest.data.backgroundPath || null,
+        };
+        sharedBackgroundLoaded = true;
+        backgroundMigrated = true;
+        applyBackground();
+      }
+      // 共用文件未建立：唔喺 REST 路徑做遷移寫入（SDK 可能卡住），
+      // 背景先用 profile 舊欄位顯示，listener 恢復後先遷移。
+    }));
+  }
+  if (!sdkInitialLoaded.appIcon) {
+    tasks.push(restGetDoc('settings/appIcon').then((rest) => {
+      if (generation !== loadGeneration || !rest.exists || !rest.data.iconUrl) return;
+      document.getElementById('appleTouchIcon').href = rest.data.iconUrl;
+      document.getElementById('favicon').href = rest.data.iconUrl;
+      try { localStorage.setItem('cchatAppIconUrl', rest.data.iconUrl); } catch { /* 唔記得都唔緊要 */ }
+    }));
+  }
+  const results = await Promise.allSettled(tasks);
+  if (generation !== loadGeneration) return;
+  restFallbackRunning = false;
+  const failed = results.find((r) => r.status === 'rejected');
+  if (failed && !coreDataLoaded()) {
+    restFallbackState = 'error';
+    restFallbackError = (failed.reason && (failed.reason.code || failed.reason.message)) || '';
+  } else {
+    restFallbackState = 'ok';
+  }
+  renderPresence();
+  updateHeaderTitle();
+  updateChatLoadStatus();
+}
+function armChatLoadWatchdog(generation) {
+  // 0.8 秒未載入完先出「載入緊」狀態列；4 秒 SDK 核心 listener 仲未到就用 REST 後備。
+  loadStatusTimer = setTimeout(() => {
+    if (generation !== loadGeneration || !me || coreSdkLoaded()) return;
+    if (restFallbackState === 'idle') {
+      const bar = document.getElementById('chatLoadStatus');
+      document.getElementById('chatLoadStatusText').textContent = '載入對話緊…';
+      document.getElementById('chatLoadRetry').style.display = 'none';
+      bar.className = '';
+      bar.style.display = 'flex';
+    }
+  }, 800);
+  loadWatchdogTimer = setTimeout(() => {
+    if (generation !== loadGeneration || !me || coreSdkLoaded()) return;
+    runRestInitialFallback(generation);
+  }, 4000);
+}
+function onInitialListenerError(err) {
+  // onSnapshot 報錯即 listener 已終止，唔會再有即時更新：即刻用 REST 後備，
+  // 唔好等看門狗，更加唔好淨係將錯誤塞入 presence 一行細字。
+  if (!me) return;
+  document.getElementById('presenceText').textContent = friendlyError(err);
+  runRestInitialFallback(loadGeneration);
+}
+document.getElementById('chatLoadRetry').addEventListener('click', () => {
+  if (!me) return;
+  // 手動重新載入：再用 REST 攞一次未恢復嗰啲數據（唔 reload 成頁，避免再卡同一個 lock；
+  // 已恢復嘅 listener 唔郁，唔好將佢標返做未載入令狀態列永遠唔消失）。
+  runRestInitialFallback(loadGeneration);
+});
+// bfcache 恢復（例如後台撳返回掣）：頁面係凍結快照，listener 可能已死，
+// 重新入房重新訂閱，唔好停喺舊畫面。
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted && me) enterChat();
+});
 
 function enterChat() {
   stopChatListeners();
@@ -221,6 +507,13 @@ function enterChat() {
   backgroundMigrated = false;
   pinnedMessages = new Map();
   pinIndex = 0;
+  oldestRestMs = null;
+  const roomSdkLoaded = sdkInitialLoaded.room;
+  sdkInitialLoaded = { members: false, messages: false, room: roomSdkLoaded, rooms: false, folders: false, pins: false, background: false, appIcon: false };
+  initialDataLoaded = { members: usersById.size > 0, messages: false, room: roomSdkLoaded };
+  restFallbackState = 'idle';
+  restFallbackError = '';
+  const generation = loadGeneration;
   const roomParam = new URLSearchParams(location.search).get('room');
   currentView = roomParam && roomParam !== 'main' ? { kind: 'room', id: roomParam } : { kind: 'main' };
   hideSplash();
@@ -230,50 +523,23 @@ function enterChat() {
   renderPartnerAvatar();
   applyBackground();
   renderPresence();
+  updateHeaderTitle();
+  armChatLoadWatchdog(generation);
 
   const membersQuery = query(collection(db, 'members'));
   unsubscribers.push(onSnapshot(membersQuery, (snap) => {
+    sdkInitialLoaded.members = true;
     const nextUsers = new Map();
     snap.forEach((memberDoc) => {
-      const data = memberDoc.data();
-      nextUsers.set(memberDoc.id, {
-        uid: memberDoc.id,
-        username: data.username || '用戶',
-        role: data.role || 'user',
-        avatarUrl: data.avatarUrl || null,
-        avatarPath: data.avatarPath || null,
-        backgroundUrl: data.backgroundUrl || null,
-        backgroundPath: data.backgroundPath || null,
-        lastSeenAt: data.lastSeenAt || null,
-      });
+      nextUsers.set(memberDoc.id, memberRecord(memberDoc.id, memberDoc.data()));
     });
-
-    const profileSignature = (users) => [...users.values()]
-      .map((u) => `${u.uid}|${u.username}|${u.role}|${u.avatarUrl || ''}|${u.backgroundUrl || ''}`)
-      .sort()
-      .join('\n');
-    const profileChanged = profileSignature(usersById) !== profileSignature(nextUsers);
-    usersById = nextUsers;
-
-    const updatedMe = usersById.get(me.uid);
-    if (updatedMe) {
-      me = { ...me, ...updatedMe };
-      document.getElementById('adminLink').style.display = me.role === 'admin' ? 'block' : 'none';
-      renderPartnerAvatar();
-      applyBackground();
-    }
-    renderPresence();
-    if (profileChanged) renderAll();
-    if (!snap.metadata.fromCache) {
-      membersLoadedFromServer = true;
-      maybeMigrateBackground();
-    }
-  }, (err) => {
-    document.getElementById('presenceText').textContent = friendlyError(err);
-  }));
+    applyMembers(nextUsers, snap.metadata.fromCache);
+  }, onInitialListenerError));
 
   const messagesQuery = query(collection(db, 'messages'), orderBy('createdAt', 'desc'), limit(200));
   unsubscribers.push(onSnapshot(messagesQuery, (snap) => {
+    sdkInitialLoaded.messages = true;
+    initialDataLoaded.messages = true;
     const docs = snap.docs;
     docs.forEach((messageDoc) => {
       const data = messageDoc.data({ serverTimestamps: 'estimate' });
@@ -293,11 +559,11 @@ function enterChat() {
     }
     renderAll();
     queueMissingPreviews();
-  }, (err) => {
-    document.getElementById('presenceText').textContent = friendlyError(err);
-  }));
+    updateChatLoadStatus();
+  }, onInitialListenerError));
 
   unsubscribers.push(onSnapshot(collection(db, 'rooms'), (snap) => {
+    sdkInitialLoaded.rooms = true;
     topicRooms = new Map();
     snap.forEach((d) => topicRooms.set(d.id, { id: d.id, name: d.data().name || '雜物房' }));
     if (currentView.kind === 'room' && !topicRooms.has(currentView.id)) currentView = { kind: 'main' };
@@ -306,6 +572,7 @@ function enterChat() {
     renderAll();
   }, () => {}));
   unsubscribers.push(onSnapshot(doc(db, 'settings', 'folders'), async (snap) => {
+    sdkInitialLoaded.folders = true;
     if (snap.exists() && Array.isArray(snap.data().folders)) {
       folderList = snap.data().folders;
       foldersMigrated = true;
@@ -330,6 +597,7 @@ function enterChat() {
     renderAll();
   }, () => {}));
   unsubscribers.push(onSnapshot(doc(db, 'settings', 'pins'), async (snap) => {
+    sdkInitialLoaded.pins = true;
     pinnedIds = snap.exists() && Array.isArray(snap.data().messageIds) ? snap.data().messageIds.slice(0, 3) : [];
     pinIndex = Math.min(pinIndex, Math.max(0, pinnedIds.length - 1));
     await refreshPinnedMessages();
@@ -337,6 +605,7 @@ function enterChat() {
     renderAll();
   }, () => {}));
   unsubscribers.push(onSnapshot(doc(db, 'settings', 'background'), (snap) => {
+    sdkInitialLoaded.background = true;
     sharedBackgroundExists = snap.exists();
     if (!snap.metadata.fromCache) sharedBackgroundChecked = true;
     if (snap.exists()) {
@@ -355,6 +624,7 @@ function enterChat() {
     }
   }, () => {}));
   unsubscribers.push(onSnapshot(doc(db, 'settings', 'appIcon'), (snap) => {
+    sdkInitialLoaded.appIcon = true;
     if (snap.exists() && snap.data().iconUrl) {
       document.getElementById('appleTouchIcon').href = snap.data().iconUrl;
       document.getElementById('favicon').href = snap.data().iconUrl;
@@ -396,25 +666,37 @@ function isReadByOther(msg) {
 }
 
 async function loadOlderMessages() {
-  if (!me || loadingOlder || !hasMoreOlder || !oldestDocSnap) return false;
+  if (!me || loadingOlder || !hasMoreOlder || (!oldestDocSnap && !oldestRestMs)) return false;
   loadingOlder = true;
   const prevHeight = list.scrollHeight;
   const prevTop = list.scrollTop;
   try {
-    const snap = await getDocs(query(
-      collection(db, 'messages'),
-      orderBy('createdAt', 'desc'),
-      startAfter(oldestDocSnap),
-      limit(100),
-    ));
-    snap.docs.forEach((messageDoc) => {
-      messages.set(messageDoc.id, normalizeMessage(messageDoc.id, messageDoc.data({ serverTimestamps: 'estimate' })));
-    });
-    if (snap.docs.length) oldestDocSnap = snap.docs[snap.docs.length - 1];
-    hasMoreOlder = snap.docs.length === 100;
+    let loadedCount;
+    if (oldestDocSnap) {
+      const snap = await getDocs(query(
+        collection(db, 'messages'),
+        orderBy('createdAt', 'desc'),
+        startAfter(oldestDocSnap),
+        limit(100),
+      ));
+      snap.docs.forEach((messageDoc) => {
+        messages.set(messageDoc.id, normalizeMessage(messageDoc.id, messageDoc.data({ serverTimestamps: 'estimate' })));
+      });
+      if (snap.docs.length) oldestDocSnap = snap.docs[snap.docs.length - 1];
+      loadedCount = snap.docs.length;
+    } else {
+      // REST 後備載入之後 SDK 未恢復：用 REST 按時間分頁攞舊訊息。
+      const docs = await restQueryMessages({ limit: 100, beforeMs: oldestRestMs });
+      docs.forEach((d) => messages.set(d.id, normalizeMessage(d.id, d.data)));
+      if (docs.length) {
+        oldestRestMs = normalizeMessage(docs[docs.length - 1].id, docs[docs.length - 1].data).createdAtMs;
+      }
+      loadedCount = docs.length;
+    }
+    hasMoreOlder = loadedCount === 100;
     renderAll({ preserveScroll: true });
     list.scrollTop = prevTop + (list.scrollHeight - prevHeight);
-    return snap.docs.length > 0;
+    return loadedCount > 0;
   } catch {
     return false;
   } finally {
@@ -474,7 +756,10 @@ function renderPresence() {
   const others = [...usersById.values()].filter((u) => u.uid !== me.uid);
   const dot = document.getElementById('presenceDot');
   const text = document.getElementById('presenceText');
-  if (others.length === 0) {
+  if (others.length === 0 && !initialDataLoaded.members) {
+    dot.className = 'dot';
+    text.textContent = '載入緊…';
+  } else if (others.length === 0) {
     dot.className = 'dot';
     text.textContent = '等緊另一位用戶加入';
   } else if (others.length === 1) {
@@ -546,6 +831,7 @@ function pickMigrationBackground(users) {
 
 async function maybeMigrateBackground() {
   if (backgroundMigrated || sharedBackgroundExists || !sharedBackgroundChecked || !membersLoadedFromServer || !me) return;
+  if (!sdkInitialLoaded.background || !sdkInitialLoaded.members) return; // REST 後備期間唔做遷移寫入，SDK 可能卡住
   backgroundMigrated = true;
   const picked = pickMigrationBackground(usersById);
   try {
@@ -918,7 +1204,8 @@ function viewTitle(view) {
   const f = folderById(view.id); return '📁 ' + (f ? f.name : '資料夾');
 }
 function updateHeaderTitle() {
-  document.getElementById('roomName').textContent = viewTitle(currentView);
+  document.getElementById('roomName').textContent =
+    currentView.kind === 'main' && !initialDataLoaded.room ? '載入緊…' : viewTitle(currentView);
   document.title = roomName;
 }
 function targetRoomId() {
@@ -1104,6 +1391,208 @@ function queueMissingPreviews() {
     setTimeout(run, previewSessionCount * 300);
   }
 }
+
+// 現代語音播放器：圓形播放／暫停掣 + 聲波條進度 + 時間
+let currentVoiceAudio = null;
+function buildVoicePlayer(msg) {
+  const vr = document.createElement('div');
+  vr.className = 'voice-row';
+  const audio = document.createElement('audio');
+  audio.preload = 'metadata';
+  audio.src = msg.mediaUrl;
+  const playBtn = document.createElement('button');
+  playBtn.type = 'button';
+  playBtn.className = 'voice-play';
+  playBtn.setAttribute('aria-label', '播放語音');
+  const playSvg = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+  const pauseSvg = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
+  playBtn.innerHTML = playSvg;
+  const main = document.createElement('div');
+  main.className = 'voice-main';
+  const wave = document.createElement('div');
+  wave.className = 'voice-wave';
+  const bars = [];
+  let seed = 0;
+  const seedStr = String(msg.id || msg.mediaUrl || 'voice');
+  for (let i = 0; i < seedStr.length; i++) seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < 26; i++) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const bar = document.createElement('span');
+    bar.className = 'bar';
+    bar.style.height = (6 + (seed % 20)) + 'px';
+    wave.appendChild(bar);
+    bars.push(bar);
+  }
+  const times = document.createElement('div');
+  times.className = 'voice-times';
+  const cur = document.createElement('span');
+  cur.textContent = '0:00';
+  const total = document.createElement('span');
+  total.textContent = msg.durationSec ? fmtDuration(msg.durationSec) : '--:--';
+  times.appendChild(cur);
+  times.appendChild(total);
+  main.appendChild(wave);
+  main.appendChild(times);
+  vr.appendChild(playBtn);
+  vr.appendChild(main);
+  vr.appendChild(audio);
+  function renderProgress() {
+    const d = audio.duration && isFinite(audio.duration) ? audio.duration : (msg.durationSec || 0);
+    const ratio = d > 0 ? Math.min(1, audio.currentTime / d) : 0;
+    const playedCount = Math.round(ratio * bars.length);
+    bars.forEach((b, i) => b.classList.toggle('played', i < playedCount));
+    cur.textContent = fmtDuration(Math.floor(audio.currentTime || 0));
+    if (d > 0) total.textContent = fmtDuration(Math.round(d));
+  }
+  playBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (audio.paused) {
+      if (currentVoiceAudio && currentVoiceAudio !== audio) currentVoiceAudio.pause();
+      currentVoiceAudio = audio;
+      audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  });
+  wave.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const d = audio.duration && isFinite(audio.duration) ? audio.duration : (msg.durationSec || 0);
+    if (!d) return;
+    const rect = wave.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * d;
+    renderProgress();
+  });
+  audio.addEventListener('play', () => { playBtn.innerHTML = pauseSvg; playBtn.setAttribute('aria-label', '暫停語音'); });
+  audio.addEventListener('pause', () => { playBtn.innerHTML = playSvg; playBtn.setAttribute('aria-label', '播放語音'); });
+  audio.addEventListener('timeupdate', renderProgress);
+  audio.addEventListener('loadedmetadata', renderProgress);
+  audio.addEventListener('ended', () => { audio.currentTime = 0; renderProgress(); });
+  return vr;
+}
+// ---------- 訊息手勢：右滑回覆、長按出選單 ----------
+// touch-action: pan-y（style.css）令瀏覽器自己處理上下捲動，
+// 橫向滑動先會派 pointermove 俾我哋；直向郁得多就放棄手勢，唔阻捲動。
+const SWIPE_REPLY_THRESHOLD = 56; // 滑過呢個距離（px）放手就觸發回覆
+const LONG_PRESS_MS = 500;
+function closeMessageMenus(exceptRow) {
+  list.querySelectorAll('.msg-row.show-actions').forEach((r) => {
+    if (r !== exceptRow) r.classList.remove('show-actions');
+  });
+}
+// 撳其他地方收起選單（選單掣自己 stopPropagation，唔會俾呢度即刻收返）
+document.addEventListener('click', (e) => {
+  if (e.target && e.target.closest && e.target.closest('.actions')) return;
+  closeMessageMenus(null);
+});
+function attachMessageGestures(row, bubble, msg) {
+  const icon = document.createElement('div');
+  icon.className = 'swipe-reply-icon';
+  icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 9V5L3 12l7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z"/></svg>';
+  row.appendChild(icon);
+
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let mode = null; // null 未定 / 'swipe' 右滑中 / 'scroll' 直向捲動放棄 / 'long' 已長按
+  let longTimer = null;
+  let suppressClickUntil = 0;
+
+  function resetBubble(animate) {
+    bubble.style.transition = animate ? 'transform .18s ease' : '';
+    bubble.style.transform = '';
+    icon.style.opacity = '0';
+    icon.classList.remove('ready');
+    if (animate) setTimeout(() => { bubble.style.transition = ''; }, 200);
+  }
+  function clearLongTimer() {
+    if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+  }
+  // 長按／右滑之後瀏覽器仲會派一個 click，capture 階段攔截，唔好誤觸圖片放大／連結／語音掣
+  bubble.addEventListener('click', (e) => {
+    if (Date.now() < suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  // 桌面右鍵同長按一樣出選單，順便擋 iOS 長按 callout
+  bubble.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    closeMessageMenus(row);
+    row.classList.add('show-actions');
+  });
+
+  bubble.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.target.closest && e.target.closest('.actions')) return;
+    pointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    mode = null;
+    clearLongTimer();
+    longTimer = setTimeout(() => {
+      if (mode) return;
+      mode = 'long';
+      suppressClickUntil = Date.now() + 600;
+      closeMessageMenus(row);
+      row.classList.add('show-actions');
+      if (navigator.vibrate) navigator.vibrate(10);
+    }, LONG_PRESS_MS);
+  });
+  bubble.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pointerId || mode === 'scroll' || mode === 'long') return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (!mode) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+        mode = 'scroll';
+        clearLongTimer();
+        return;
+      }
+      if (dx > 10 && dx > Math.abs(dy)) {
+        mode = 'swipe';
+        clearLongTimer();
+        icon.style.left = Math.max(0, bubble.offsetLeft - 40) + 'px';
+        try { bubble.setPointerCapture(e.pointerId); } catch { /* 唔支援就算 */ }
+      } else if (Math.abs(dx) > 10) {
+        // 向左滑唔做嘢，當放棄，避免之後突然跳去 swipe
+        mode = 'scroll';
+        clearLongTimer();
+        return;
+      } else {
+        return;
+      }
+    }
+    if (mode === 'swipe') {
+      const raw = Math.max(0, dx);
+      const x = raw <= SWIPE_REPLY_THRESHOLD
+        ? raw
+        : SWIPE_REPLY_THRESHOLD + (raw - SWIPE_REPLY_THRESHOLD) * 0.35;
+      bubble.style.transition = '';
+      bubble.style.transform = `translateX(${Math.min(x, 76)}px)`;
+      const progress = Math.min(1, raw / SWIPE_REPLY_THRESHOLD);
+      icon.style.opacity = String(progress);
+      icon.style.transform = `translateY(-50%) scale(${0.6 + progress * 0.4})`;
+      icon.classList.toggle('ready', raw >= SWIPE_REPLY_THRESHOLD);
+    }
+  });
+  function endGesture(e, cancelled) {
+    if (e.pointerId !== pointerId) return;
+    clearLongTimer();
+    if (mode === 'swipe') {
+      suppressClickUntil = Date.now() + 600;
+      const dx = e.clientX - startX;
+      resetBubble(true);
+      if (!cancelled && dx >= SWIPE_REPLY_THRESHOLD) setReply(msg);
+    } else if (mode === 'long') {
+      suppressClickUntil = Date.now() + 600;
+    }
+    pointerId = null;
+    mode = null;
+  }
+  bubble.addEventListener('pointerup', (e) => endGesture(e, false));
+  bubble.addEventListener('pointercancel', (e) => endGesture(e, true));
+}
 function buildRow(msg, showTime) {
   if (msg.type === 'system') {
     const notice = document.createElement('div');
@@ -1154,18 +1643,7 @@ function buildRow(msg, showTime) {
     img.addEventListener('click', () => openImageViewer(msg.mediaUrl));
     bubble.appendChild(img);
   } else if (msg.type === 'voice' && msg.mediaUrl) {
-    const vr = document.createElement('div');
-    vr.className = 'voice-row';
-    const audio = document.createElement('audio');
-    audio.controls = true;
-    audio.preload = 'metadata';
-    audio.src = msg.mediaUrl;
-    vr.appendChild(audio);
-    const dur = document.createElement('span');
-    dur.className = 'voice-dur';
-    dur.textContent = msg.durationSec ? fmtDuration(msg.durationSec) : '';
-    vr.appendChild(dur);
-    bubble.appendChild(vr);
+    bubble.appendChild(buildVoicePlayer(msg));
   } else {
     const text = document.createElement('div');
     text.className = 'text';
@@ -1208,31 +1686,31 @@ function buildRow(msg, showTime) {
   const replyBtn = document.createElement('button');
   replyBtn.type = 'button';
   replyBtn.textContent = '回覆';
-  replyBtn.addEventListener('click', (e) => { e.stopPropagation(); setReply(msg); });
+  replyBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMessageMenus(null); setReply(msg); });
   actions.appendChild(replyBtn);
   const pinBtn = document.createElement('button');
   pinBtn.type = 'button';
   pinBtn.textContent = pinnedIds.includes(msg.id) ? '取消置頂' : '📌 置頂';
-  pinBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePin(msg); });
+  pinBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMessageMenus(null); togglePin(msg); });
   actions.appendChild(pinBtn);
 
   if (own && msg.type === 'text') {
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.textContent = '編輯';
-    editBtn.addEventListener('click', (e) => { e.stopPropagation(); editMessage(msg); });
+    editBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMessageMenus(null); editMessage(msg); });
     actions.appendChild(editBtn);
   }
   if (own || me.role === 'admin') {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.textContent = '刪除';
-    delBtn.addEventListener('click', (e) => { e.stopPropagation(); deleteMessage(msg); });
+    delBtn.addEventListener('click', (e) => { e.stopPropagation(); closeMessageMenus(null); deleteMessage(msg); });
     actions.appendChild(delBtn);
   }
   bubble.appendChild(actions);
-  bubble.addEventListener('click', () => row.classList.toggle('show-actions'));
   row.appendChild(bubble);
+  attachMessageGestures(row, bubble, msg);
   return row;
 }
 

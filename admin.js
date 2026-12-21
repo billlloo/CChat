@@ -24,7 +24,7 @@ import {
   ref,
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { auth, db, storage, firebaseConfigReady, restGetDoc, restListCollection, APP_VERSION } from './firebase-service.js?v=2.4.6';
+import { auth, db, storage, firebaseConfigReady, restGetDoc, restListCollection, restUploadStorage, restDeleteStorage, restSetDocWithServerTime, APP_VERSION } from './firebase-service.js?v=2.4.7';
 const versionEl = document.getElementById('versionText');
 if (versionEl) versionEl.textContent = 'v' + APP_VERSION;
 
@@ -35,7 +35,7 @@ function friendlyError(err) {
     return '冇權限：請檢查自己係咪 admin，同 Security Rules 有冇 publish。';
   }
   if (err && err.code === 'storage/unauthorized') {
-    return '有圖片刪唔到：請檢查 Storage Rules 入面管理員 UID 有冇填啱。';
+    return 'Storage 冇權限：請檢查 Storage Rules 管理員 UID 同 App Check 設定。';
   }
   const code = err && err.code ? '（' + err.code + '）' : '';
   return ((err && err.message) || '出錯') + code;
@@ -284,42 +284,82 @@ if (!firebaseConfigReady) {
 let currentIconPath = null;
 async function loadAppIcon() {
   try {
-    const snap = await getDoc(doc(db, 'settings', 'appIcon'));
-    if (snap.exists() && snap.data().iconUrl) {
+    const rest = await restGetDoc('settings/appIcon');
+    if (rest.exists && rest.data.iconUrl) {
       const img = document.getElementById('appIconPreview');
-      img.src = snap.data().iconUrl;
+      img.src = rest.data.iconUrl;
       img.style.display = 'block';
-      currentIconPath = snap.data().iconPath || null;
+      currentIconPath = rest.data.iconPath || null;
     }
   } catch { /* 未設定圖示就用預設 */ }
 }
+// 揀檔即刻顯示檔名/大小同本地預覽，唔使等上傳先知揀啱未。
+document.getElementById('appIconInput').addEventListener('change', (e) => {
+  const file = e.target.files && e.target.files[0];
+  const statusEl = document.getElementById('appIconStatus');
+  document.getElementById('appIconError').textContent = '';
+  document.getElementById('appIconOk').textContent = '';
+  if (!file) { statusEl.textContent = ''; return; }
+  statusEl.textContent = '已揀：' + file.name + '（' + Math.max(1, Math.round(file.size / 1024)) + ' KB），撳下面掣上傳。';
+  const img = document.getElementById('appIconPreview');
+  img.src = URL.createObjectURL(file);
+  img.style.display = 'block';
+});
 document.getElementById('appIconBtn').addEventListener('click', async () => {
   const file = document.getElementById('appIconInput').files[0];
   const errEl = document.getElementById('appIconError');
   const okEl = document.getElementById('appIconOk');
+  const statusEl = document.getElementById('appIconStatus');
+  const btn = document.getElementById('appIconBtn');
   errEl.textContent = ''; okEl.textContent = '';
+  if (!me || me.role !== 'admin') { errEl.textContent = '未確認管理員身份，請重新載入後台再試。'; return; }
   if (!file) { errEl.textContent = '請先揀一張圖片'; return; }
   const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[file.type];
-  if (!ext) { errEl.textContent = '只接受 PNG／JPG／WebP'; return; }
-  if (file.size > 2 * 1024 * 1024) { errEl.textContent = '圖片最多 2MB'; return; }
-  const btn = document.getElementById('appIconBtn');
+  if (!ext) { errEl.textContent = '只接受 PNG／JPG／WebP（呢個檔案類型係 ' + (file.type || '未知') + '）'; return; }
+  if (file.size > 2 * 1024 * 1024) { errEl.textContent = '圖片最多 2MB，呢張係 ' + (file.size / 1024 / 1024).toFixed(1) + 'MB'; return; }
   btn.disabled = true;
+  const btnText = btn.textContent;
+  btn.textContent = '上傳緊…';
+  const path = 'app-icon/icon-' + Date.now() + '.' + ext;
   try {
-    const path = 'app-icon/icon-' + Date.now() + '.' + ext;
-    const storageRef = ref(storage, path);
-    await uploadBytes(storageRef, file, { contentType: file.type });
-    const iconUrl = await getDownloadURL(storageRef);
-    await setDoc(doc(db, 'settings', 'appIcon'), {
-      iconUrl, iconPath: path, updatedAt: serverTimestamp(), updatedBy: me.uid,
-    });
+    // REST 優先：SDK uploadBytes/setDoc 喺 channel 卡住嗰陣會無限等冇反應
+    // （v2.4.6 實測），REST 有逾時，失敗即刻顯示原因。
+    let iconUrl;
+    try {
+      statusEl.textContent = '上傳緊圖片去 Storage…';
+      iconUrl = await restUploadStorage(path, file);
+      statusEl.textContent = '圖片已上傳，寫入圖示設定緊…';
+      await restSetDocWithServerTime('settings/appIcon',
+        { iconUrl, iconPath: path, updatedBy: me.uid }, 'updatedAt');
+    } catch (restErr) {
+      statusEl.textContent = 'REST 上傳失敗（' + (restErr.code || restErr.message) + '），改用後備方法再試…';
+      try {
+        const storageRef = ref(storage, path);
+        await raceTimeout(uploadBytes(storageRef, file, { contentType: file.type }), 30000, '上傳圖片');
+        iconUrl = await raceTimeout(getDownloadURL(storageRef), 15000, '攞圖片連結');
+        await raceTimeout(setDoc(doc(db, 'settings', 'appIcon'), {
+          iconUrl, iconPath: path, updatedAt: serverTimestamp(), updatedBy: me.uid,
+        }), 15000, '寫入圖示設定');
+      } catch (sdkErr) {
+        const e = new Error('上傳失敗。REST：' + friendlyError(restErr)
+          + '；後備方法：' + friendlyError(sdkErr));
+        e.code = 'app-icon/upload-failed';
+        throw e;
+      }
+    }
     if (currentIconPath && currentIconPath !== path) {
-      deleteObject(ref(storage, currentIconPath)).catch(() => {});
+      restDeleteStorage(currentIconPath).catch(() => {});
     }
     currentIconPath = path;
     const img = document.getElementById('appIconPreview');
     img.src = iconUrl; img.style.display = 'block';
+    statusEl.textContent = '';
     okEl.textContent = '✓ 圖示已更新。主畫面圖示要刪除再重新加入先會換新圖。';
   } catch (err) {
+    statusEl.textContent = '';
     errEl.textContent = friendlyError(err);
-  } finally { btn.disabled = false; }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = btnText;
+  }
 });

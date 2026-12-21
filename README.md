@@ -1,4 +1,4 @@
-# CChat — 私人 Chatroom v2.4.6
+# CChat — 私人 Chatroom v2.4.7
 
 兩位成員用嘅私人聊天室。前端係靜態網站，部署喺 GitHub Pages；登入、訊息、圖片同推播分別用 Firebase Authentication、Cloud Firestore、Cloud Storage、Cloud Functions 同 Web Push。
 
@@ -152,6 +152,16 @@ Firestore 要有兩個 `members` 文件，文件 ID 必須同 Authentication UID
 - 定期睇 Firebase **Usage and billing**；預算提示唔等於用量上限。
 
 ## 版本記錄
+
+### v2.4.7
+
+- 訊息手勢：向右滑訊息直接引用回覆（氣泡跟隨、回覆圖示提示、滑過門檻放手觸發，唔夠彈返）；長按訊息出完整功能選單（回覆／置頂／編輯／刪除），同一時間只開一個、撳其他地方收起，移除舊「點一下展開」。
+- 鎖死縮放：雙指拉大縮細唔再郁到成個對話（touch-action + gesture 攔截，唔靠 user-scalable=no）；圖片全屏預覽保留放大。
+- 語音訊息播放器現代化：圓形播放／暫停掣、聲波條進度（可撳跳播）、目前時間／總時長，同一時間只播一條。
+- 修房間列表「開新雜物房」掣飛出抽屜；彈窗同設定面板跟 Visual Viewport 可見高度定位，鍵盤彈出時輸入框同按鈕唔再俾鍵盤遮住（改房名、改名、資料夾設定等一併適用）。
+- 修後台「App 圖示」上傳冇反應：上傳改 REST 優先（避開 SDK channel 卡住無限等），SDK 後備，全部步驟有逾時；揀檔即顯示檔名/預覽，上傳有進行中/成功/失敗明確提示連 error code。
+- 後台 file input 唔再飛出螢幕；用戶一覽表格欄寬固定，角色唔再直排。
+- 修後台返回聊天室後對話 load 唔返（停喺預設房名、「?」頭像、冇訊息）：主頁初始載入加看門狗，SDK listener 4 秒未到改用 Firestore REST 攞初始數據（成員、訊息、房名、雜物房、資料夾、pin、背景、圖示）渲染，listener 繼續等即時更新；載入中／後備模式／失敗都有狀態列提示連重新載入掣，唔再靜默空白。bfcache 恢復會重新訂閱。
 
 ### v2.4.6
 

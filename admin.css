@@ -35,5 +35,14 @@
     .error { color: #c00; font-size: 14px; }
     .ok { color: #008069; font-size: 14px; }
 
-    .uid { color: #667781; font-size: 12px; word-break: break-all; }
+    .uid { color: #667781; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* v2.4.7：file input 唔好飛出卡片；表格欄寬固定，角色唔好直排 */
+    input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
+    .card { overflow: hidden; }
+    table { table-layout: fixed; }
+    th:nth-child(1), td:nth-child(1) { width: 42%; }
+    th:nth-child(2), td:nth-child(2) { width: 22%; white-space: nowrap; }
+    th:nth-child(3), td:nth-child(3) { width: 36%; }
+    td:last-child { white-space: normal; font-size: 13px; }
+    .btn:disabled { background: #8fc7b8; cursor: wait; }
     .btn-danger:disabled { background: #c98a8a; cursor: wait; }

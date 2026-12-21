@@ -5,13 +5,13 @@
   <meta http-equiv="Cache-Control" content="no-cache">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>後台管理 — 私人 Chatroom</title>
-  <link rel="stylesheet" href="admin.css?v=2.4.6">
+  <link rel="stylesheet" href="admin.css?v=2.4.7">
 </head>
 <body>
   <div class="page">
     <header>
       <h1>後台管理</h1>
-      <a href="index.html?v=2.4.6">← 返去聊天室</a>
+      <a href="index.html?v=2.4.7">← 返去聊天室</a>
     </header>
 
     <div id="loading" class="card">
@@ -20,7 +20,7 @@
 
     <div id="denied" class="card" style="display:none">
       <p class="error" id="deniedText">需要管理員權限先入到呢頁。</p>
-      <p><a href="index.html?v=2.4.6">← 返去聊天室</a></p>
+      <p><a href="index.html?v=2.4.7">← 返去聊天室</a></p>
     </div>
 
     <div id="admin" style="display:none">
@@ -43,6 +43,7 @@
         <img id="appIconPreview" alt="現有 App 圖示" style="width:72px;height:72px;border-radius:16px;object-fit:cover;display:none">
         <p><input type="file" id="appIconInput" accept="image/png,image/jpeg,image/webp"></p>
         <button class="btn" id="appIconBtn" type="button">上傳並更換圖示</button>
+        <p class="hint" id="appIconStatus" aria-live="polite"></p>
         <p class="error" id="appIconError"></p>
         <p class="ok" id="appIconOk"></p>
       </div>
@@ -65,10 +66,10 @@
       if (loading && loading.style.display !== 'none') {
         document.getElementById('loadingText').innerHTML =
           '載入唔到後台（可能係網絡或者程式載入失敗）。' +
-          '<br><a href="admin.html?v=2.4.6">重新載入</a>　<a href="index.html?v=2.4.6">← 返去聊天室</a>';
+          '<br><a href="admin.html?v=2.4.7">重新載入</a>　<a href="index.html?v=2.4.7">← 返去聊天室</a>';
       }
     }, 12000);
   </script>
-  <script type="module" src="admin.js?v=2.4.6"></script>
+  <script type="module" src="admin.js?v=2.4.7"></script>
 </body>
 </html>

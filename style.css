@@ -1,5 +1,6 @@
     /* 注意：輸入框字體唔可以細過 16px，否則 iOS Safari 撳入去會自動放大成個畫面 */
     * { box-sizing: border-box; }
+    :root { --vv-top: 0px; --vv-height: 100dvh; }
     /* Step 12：成個站係 app 殼，文件本身永遠唔捲動（唔會有文件 scrollbar 彈出嚟令畫面跳）；得訊息區同登入表先可以內部捲動 */
     html, body { height: 100%; overflow: hidden; }
     body { font-family: -apple-system, "Segoe UI", "PingFang HK", "Microsoft JhengHei", sans-serif; margin: 0; background: #efeae2; color: #111b21; }
@@ -7,7 +8,9 @@
     input { font-family: inherit; }
 
     /* Step 11：.wrap 固定喺畫面（唔畀 Safari 捲走），高度平時 100dvh，鍵盤彈出嗰陣由 client.js 嘅 Visual Viewport 邏輯改做真正見到嘅高度 */
-    .wrap { max-width: 720px; margin: 0 auto; height: 100dvh; display: flex; flex-direction: column; background: #efeae2; position: fixed; top: 0; left: 0; right: 0; }
+    /* touch-action: pan-y 鎖死 pinch／double-tap 縮放（唔靠 user-scalable=no，iOS 會忽略）；
+       圖片全屏 #imageViewer 喺 .wrap 之外，保留放大 */
+    .wrap { max-width: 720px; margin: 0 auto; height: 100dvh; display: flex; flex-direction: column; background: #efeae2; position: fixed; top: 0; left: 0; right: 0; touch-action: pan-y; }
 
     /* 頂欄 */
     /* 鍵盤彈出時：viewport 會縮細（見 interactive-widget=resizes-content），以下各欄 flex-shrink: 0，唔會畀壓扁，只係 #messages 會縮細；頂欄永遠留喺頂 */
@@ -43,19 +46,24 @@
 
     /* 訊息區 */
     /* scrollbar-gutter: stable 預留 scrollbar 位，scrollbar 出現／消失都唔會改變內容闊度（見 Step 14） */
-    #messages { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 4px; scrollbar-gutter: stable; background-size: cover; background-position: center; background-repeat: no-repeat; }
+    #messages { flex: 1; overflow-y: auto; overflow-x: hidden; touch-action: pan-y; padding: 14px 12px; display: flex; flex-direction: column; gap: 4px; scrollbar-gutter: stable; background-size: cover; background-position: center; background-repeat: no-repeat; }
     .day-sep { text-align: center; margin: 10px 0 6px; }
     .day-sep span { background: #fff; color: #667781; font-size: 12px; padding: 5px 12px; border-radius: 8px; box-shadow: 0 1px 1px rgba(0,0,0,.08); }
-    .msg-row { display: flex; align-items: flex-end; gap: 8px; max-width: 100%; }
+    .msg-row { display: flex; align-items: flex-end; gap: 8px; max-width: 100%; position: relative; }
     .msg-row.own { justify-content: flex-end; }
+    /* 右滑回覆圖示：喺氣泡左邊浮現，滑過門檻變綠（ready） */
+    .swipe-reply-icon { position: absolute; top: 50%; left: 0; width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,.92); color: #667781; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transform: translateY(-50%) scale(.6); box-shadow: 0 2px 8px rgba(0,0,0,.18); z-index: 1; }
+    .swipe-reply-icon svg { width: 17px; height: 17px; fill: currentColor; display: block; }
+    .swipe-reply-icon.ready { background: #00a884; color: #fff; }
     .system-notice { text-align: center; margin: 6px 0; }
     .system-notice span { display: inline-block; background: rgba(255,255,255,.88); color: #667781; font-size: 12px; padding: 5px 10px; border-radius: 999px; box-shadow: 0 1px 1px rgba(0,0,0,.08); }
-    .bubble { max-width: 72%; padding: 8px 11px 6px; border-radius: 14px; background: #fff; box-shadow: 0 1px 1px rgba(0,0,0,.08); position: relative; word-break: break-word; }
+    /* 長按出選單：唔好同時觸發 iOS 文字選取／callout（輸入框喺氣泡外，唔受影響） */
+    .bubble { max-width: 72%; padding: 8px 11px 6px; border-radius: 14px; background: #fff; box-shadow: 0 1px 1px rgba(0,0,0,.08); position: relative; z-index: 2; word-break: break-word; touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
     .msg-row.own .bubble { background: #d9fdd3; }
     .bubble .sender { font-size: 12.5px; font-weight: 600; color: #008069; margin-bottom: 2px; }
     .msg-row.own .bubble .sender { display: none; }
     .bubble .text { font-size: 15px; line-height: 1.45; white-space: pre-wrap; }
-    .bubble img.msg-img { max-width: 100%; border-radius: 10px; display: block; cursor: pointer; }
+    .bubble img.msg-img { max-width: 100%; border-radius: 10px; display: block; cursor: pointer; -webkit-user-drag: none; }
     .quote { background: rgba(0,0,0,.06); border-left: 3px solid #00a884; border-radius: 6px; padding: 5px 8px; margin-bottom: 5px; font-size: 13px; cursor: pointer; }
     .quote .q-sender { font-weight: 600; color: #008069; }
     .quote .q-text { color: #667781; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -64,9 +72,9 @@
     .meta-line .double-tick { width: 18px; height: 11px; display: block; }
     .meta-line .read.read-done { color: #53bdeb; }
     .meta-line .edited { font-size: 11px; }
-    .actions { display: none; gap: 4px; margin-top: 4px; }
+    /* 功能選單只經長按（或桌面右鍵）開，同一時間只開一個；舊「點一下／hover 展開」已移除 */
+    .actions { display: none; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
     .msg-row.show-actions .actions { display: flex; }
-    @media (hover: hover) { .msg-row:hover .actions { display: flex; } }
     .actions button { border: 1px solid #ddd; background: #fff; border-radius: 999px; padding: 3px 9px; font-size: 12px; color: #555; }
     .actions button:hover { background: #f0f2f5; }
     .bubble.flash { animation: flash 1.2s ease; }
@@ -108,8 +116,9 @@
     h2 { font-size: 18px; }
 
     /* 圖片全屏預覽（頁內 lightbox，唔開新分頁） */
-    #imageViewer { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.92); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
-    #imageViewerImg { max-width: 100vw; max-height: 100dvh; object-fit: contain; }
+    /* lightbox 保留 pinch 放大睇圖，唔受鎖縮放影響 */
+    #imageViewer { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.92); display: flex; align-items: center; justify-content: center; cursor: zoom-out; touch-action: pinch-zoom pan-x pan-y; }
+    #imageViewerImg { max-width: 100vw; max-height: 100dvh; object-fit: contain; touch-action: pinch-zoom pan-x pan-y; }
     /* 左上角退出掣（跟埋 iPhone 安全區） */
     #imageViewerClose { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); width: 44px; height: 44px; border-radius: 50%; border: none; background: rgba(255, 255, 255, 0.18); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
     #imageViewerClose:active { background: rgba(255, 255, 255, 0.32); }
@@ -120,8 +129,8 @@
     form.auth button:disabled { background: #9db8b1; cursor: wait; }
 
     /* 自訂彈窗：取代 iPhone 原生 prompt／alert／confirm，配合 CChat 綠色主題 */
-    #modalOverlay { position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(17,27,33,.48); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-    .modal-card { width: min(100%, 380px); background: #fff; border-radius: 22px; padding: 22px; box-shadow: 0 24px 60px rgba(0,0,0,.28); animation: modal-in .18s ease-out; }
+    #modalOverlay { touch-action: pan-y; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); z-index: 900; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(17,27,33,.48); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .modal-card { width: min(100%, 380px); max-height: calc(var(--vv-height, 100dvh) - 44px); overflow-y: auto; scrollbar-gutter: stable; background: #fff; border-radius: 22px; padding: 22px; box-shadow: 0 24px 60px rgba(0,0,0,.28); animation: modal-in .18s ease-out; }
     @keyframes modal-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
     .modal-title { font-size: 18px; font-weight: 700; line-height: 1.4; margin-bottom: 14px; }
     .modal-message { font-size: 15px; line-height: 1.55; color: #3b4a54; margin-bottom: 14px; white-space: pre-wrap; word-break: break-word; }
@@ -134,7 +143,7 @@
     #modalConfirm.danger { background: #d32f2f; }
     .modal-actions button:active { transform: scale(.98); }
 
-    .panel-overlay { position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(17,27,33,.48); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .panel-overlay { touch-action: pan-y; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); z-index: 900; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(17,27,33,.48); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
     .field-label { display: block; font-size: 13px; font-weight: 600; color: #667781; margin: 14px 0 7px; }
     .field-row { display: flex; gap: 9px; }
     .field-row input { flex: 1; min-width: 0; border: 1.5px solid #d7dee2; border-radius: 14px; padding: 11px 13px; font-size: 16px; outline: none; background: #f7f9fa; }
@@ -157,7 +166,7 @@
 #pinText { flex: 1; min-width: 0; border: none; background: none; text-align: left; font-size: 13px; color: #5d4c00; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
 #pinCount { color: #a08c3a; font-size: 12px; }
 #pinBar button:not(#pinText) { border: none; background: none; font-size: 16px; color: #8a7600; padding: 2px 5px; }
-#roomsDrawer { position: fixed; inset: 0; z-index: 800; background: rgba(17,27,33,.45); }
+#roomsDrawer { touch-action: pan-y; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); z-index: 800; background: rgba(17,27,33,.45); }
 #roomsPanel { position: absolute; top: 0; bottom: 0; left: 0; width: min(82vw, 320px); background: #fff; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top, 0px); box-shadow: 4px 0 24px rgba(0,0,0,.2); }
 .rooms-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; font-size: 17px; font-weight: 700; border-bottom: 1px solid #eee; }
 .rooms-head button { border: none; background: none; font-size: 17px; }
@@ -168,18 +177,25 @@
 .room-item .room-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room-item .room-kind { font-size: 11px; color: #8696a0; }
 .unread-badge { background: #25d366; color: #fff; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 7px; }
-#newRoomBtn { margin: 10px; border: none; border-radius: 999px; padding: 12px; background: #00a884; color: #fff; font-size: 15px; font-weight: 600; }
-#recordBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 700; max-width: 720px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px)); background: #fff; box-shadow: 0 -4px 20px rgba(0,0,0,.15); font-size: 15px; }
+#newRoomBtn { width: calc(100% - 20px); max-width: calc(100% - 20px); box-sizing: border-box; align-self: center; flex-shrink: 0; margin: 10px; margin-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); border: none; border-radius: 999px; padding: 12px; background: #00a884; color: #fff; font-size: 15px; font-weight: 600; }
+#recordBar { touch-action: pan-y; position: fixed; left: 0; right: 0; bottom: 0; z-index: 700; max-width: 720px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px)); background: #fff; box-shadow: 0 -4px 20px rgba(0,0,0,.15); font-size: 15px; }
 #recordDot { color: #d32f2f; animation: rec-blink 1s infinite; }
 @keyframes rec-blink { 50% { opacity: .25; } }
 #recordHint { flex: 1; color: #667781; font-size: 13px; }
 #recordCancel { border: none; border-radius: 999px; padding: 10px 16px; background: #eef2f3; font-size: 14px; font-weight: 600; }
 #recordSend { border: none; border-radius: 999px; padding: 10px 18px; background: #00a884; color: #fff; font-size: 14px; font-weight: 600; }
-.voice-row { display: flex; align-items: center; gap: 8px; min-width: 180px; }
-.voice-row audio { max-width: 210px; height: 36px; }
-.voice-dur { font-size: 12px; color: #667781; white-space: nowrap; }
-#foldersList { margin-bottom: 12px; max-height: 46dvh; overflow-y: auto; scrollbar-gutter: stable; padding-right: 2px; }
-#foldersOverlay .modal-card { max-height: calc(100dvh - 44px); overflow-y: auto; scrollbar-gutter: stable; }
+.voice-row { display: flex; align-items: center; gap: 10px; width: min(238px, 60vw); padding: 2px 0; }
+.voice-play { flex-shrink: 0; width: 40px; height: 40px; border: none; border-radius: 50%; background: #00a884; color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,168,132,.35); }
+.voice-play:active { transform: scale(.95); }
+.voice-play svg { width: 18px; height: 18px; fill: currentColor; display: block; }
+.voice-main { flex: 1; min-width: 0; }
+.voice-wave { position: relative; display: flex; align-items: center; gap: 2px; height: 30px; cursor: pointer; }
+.voice-wave .bar { flex: 1; min-width: 2px; border-radius: 999px; background: rgba(17,27,33,.22); }
+.msg-row.own .voice-wave .bar { background: rgba(0,105,80,.28); }
+.voice-wave .bar.played { background: #00a884; }
+.voice-times { display: flex; justify-content: space-between; font-size: 11px; color: #667781; margin-top: 1px; font-variant-numeric: tabular-nums; }
+#foldersList { margin-bottom: 12px; max-height: calc(var(--vv-height, 100dvh) * 0.46); overflow-y: auto; scrollbar-gutter: stable; padding-right: 2px; }
+#foldersOverlay .modal-card { max-height: calc(var(--vv-height, 100dvh) - 44px); overflow-y: auto; scrollbar-gutter: stable; }
 .domain-row { display: flex; align-items: center; gap: 8px; padding: 9px 4px; border-bottom: 1px solid #f0f0f0; font-size: 15px; }
 .domain-row span { flex: 1; }
 .domain-row button { border: none; background: #fdecea; color: #c62828; border-radius: 999px; padding: 5px 12px; font-size: 13px; }
@@ -202,6 +218,12 @@
 
     #attachWrap { position: relative; flex-shrink: 0; }
     #attachMenu { position: absolute; left: 0; bottom: calc(100% + 10px); display: flex; gap: 8px; padding: 8px; background: #fff; border: 1px solid #e5e7eb; border-radius: 999px; box-shadow: 0 10px 30px rgba(0,0,0,.16); z-index: 20; }
+
+/* v2.4.7：主頁初始載入狀態列（listener 卡住嗰陣唔好靜默空白） */
+#chatLoadStatus { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #fff8e1; border-bottom: 1px solid #f0e2b6; color: #5d4c00; font-size: 13px; flex-shrink: 0; }
+#chatLoadStatus.error { background: #fdecea; border-bottom-color: #f5c6c0; color: #7a1f16; }
+#chatLoadStatusText { flex: 1; min-width: 0; }
+#chatLoadRetry { border: none; border-radius: 999px; padding: 5px 12px; background: #00a884; color: #fff; font-size: 13px; font-weight: 600; flex-shrink: 0; }
 
 /* v2.4.6：開 app splash（等 auth 狀態，唔閃登入頁） */
 #splash { position: fixed; inset: 0; z-index: 1200; background: #efeae2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }

@@ -5,7 +5,7 @@
   <meta http-equiv="Cache-Control" content="no-cache">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>私人 Chatroom</title>
-  <link rel="stylesheet" href="style.css?v=2.4.6">
+  <link rel="stylesheet" href="style.css?v=2.4.7">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#00a884">
   <meta name="mobile-web-app-capable" content="yes">
@@ -58,11 +58,16 @@
           <button type="button" id="backgroundBtn">對話背景</button>
           <button type="button" id="notifyBtn">開啟通知</button>
           <button type="button" id="foldersBtn">資料夾設定</button>
-          <a id="adminLink" href="admin.html?v=2.4.6" style="display:none">後台</a>
+          <a id="adminLink" href="admin.html?v=2.4.7" style="display:none">後台</a>
           <button type="button" id="logoutBtn" class="danger">登出</button>
         </div>
       </div>
     </header>
+
+    <div id="chatLoadStatus" style="display:none" role="status">
+      <span id="chatLoadStatusText"></span>
+      <button type="button" id="chatLoadRetry" style="display:none">重新載入</button>
+    </div>
 
     <div id="pinBar" style="display:none">
       <span id="pinIcon">📌</span>
@@ -189,6 +194,6 @@
     <img id="imageViewerImg" alt="圖片預覽">
   </div>
 
-  <script type="module" src="client.js?v=2.4.6"></script>
+  <script type="module" src="client.js?v=2.4.7"></script>
 </body>
 </html>
