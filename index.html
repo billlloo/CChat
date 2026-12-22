@@ -5,7 +5,7 @@
   <meta http-equiv="Cache-Control" content="no-cache">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>私人 Chatroom</title>
-  <link rel="stylesheet" href="style.css?v=2.4.8">
+  <link rel="stylesheet" href="style.css?v=2.4.9">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#00a884">
   <meta name="mobile-web-app-capable" content="yes">
@@ -76,7 +76,7 @@
           <button type="button" id="backgroundBtn">對話背景</button>
           <button type="button" id="notifyBtn">開啟通知</button>
           <button type="button" id="foldersBtn">資料夾設定</button>
-          <a id="adminLink" href="admin.html?v=2.4.8" style="display:none">後台</a>
+          <a id="adminLink" href="admin.html?v=2.4.9" style="display:none">後台</a>
           <button type="button" id="logoutBtn" class="danger">登出</button>
         </div>
       </div>
@@ -165,18 +165,15 @@
   <input type="file" id="avatarInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
   <input type="file" id="backgroundInput" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
 
-  <!-- 長按訊息彈起式功能列表（bottom sheet） -->
-  <div id="msgSheetOverlay" style="display:none">
-    <div id="msgSheet" role="dialog" aria-modal="true" aria-label="訊息功能">
-      <div id="msgSheetDrag">
-        <div class="sheet-grab" aria-hidden="true"></div>
-        <div id="msgSheetSummary">
-          <div id="msgSheetSender"></div>
-          <div id="msgSheetText"></div>
-        </div>
+  <!-- 長按訊息（WhatsApp 款）：背景模糊、氣泡浮起、上面 emoji 反應列、下面功能列表 -->
+  <div id="msgMenuOverlay" style="display:none">
+    <div id="msgMenuWrap">
+      <div id="reactionBar" role="group" aria-label="Emoji 反應"></div>
+      <div id="emojiPicker" style="display:none"><div id="emojiGrid"></div></div>
+      <div id="msgMenuBubble"></div>
+      <div id="msgMenuCard" role="dialog" aria-modal="true" aria-label="訊息功能">
+        <div id="msgMenuItems"></div>
       </div>
-      <div id="msgSheetItems"></div>
-      <button type="button" id="msgSheetCancel">取消</button>
     </div>
   </div>
 
@@ -235,6 +232,6 @@
     <img id="imageViewerImg" alt="圖片預覽">
   </div>
 
-  <script type="module" src="client.js?v=2.4.8"></script>
+  <script type="module" src="client.js?v=2.4.9"></script>
 </body>
 </html>

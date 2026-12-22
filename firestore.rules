@@ -232,7 +232,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'senderUid', 'senderName', 'type', 'text', 'mediaUrl',
           'storagePath', 'replyToId', 'roomId', 'durationSec',
-          'createdAt', 'editedAt', 'readBy', 'linkPreview'
+          'createdAt', 'editedAt', 'readBy', 'linkPreview', 'reactions'
         ])
         && request.resource.data.keys().hasAll([
           'senderUid', 'senderName', 'type', 'text', 'mediaUrl',
@@ -253,6 +253,11 @@ service cloud.firestore {
         && request.resource.data.linkPreview == null
         && request.resource.data.readBy is map
         && request.resource.data.readBy.size() == 0
+        && (
+          !('reactions' in request.resource.data)
+          || (request.resource.data.reactions is map
+            && request.resource.data.reactions.size() == 0)
+        )
         && (
           request.resource.data.replyToId == null
           || (
@@ -308,7 +313,7 @@ service cloud.firestore {
           )
         );
 
-      // 寄件者只可以編輯自己嘅文字訊息；收件者只可以加自己嘅已讀時間。
+      // 寄件者只可以編輯自己嘅文字訊息；成員只可以改自己嘅 emoji 反應；收件者只可以加自己嘅已讀時間。
       allow update: if isMember() && (
         (
           resource.data.senderUid == request.auth.uid
@@ -319,6 +324,26 @@ service cloud.firestore {
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 2000
           && request.resource.data.editedAt == request.time
+        )
+        || (
+          // Emoji 反應：任何成員只可以改自己嗰格（加／換／刪），
+          // 舊訊息冇 reactions 欄位用 get 預設空 map 兼容；system 訊息唔俾反應。
+          resource.data.type != 'system'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['reactions'])
+          && request.resource.data.reactions is map
+          && request.resource.data.reactions.size() <= 10
+          && request.resource.data.reactions
+            .diff(resource.data.get('reactions', {})).affectedKeys()
+            .hasOnly([request.auth.uid])
+          && (
+            !(request.auth.uid in request.resource.data.reactions)
+            || (
+              request.resource.data.reactions[request.auth.uid] is string
+              && request.resource.data.reactions[request.auth.uid].size() > 0
+              && request.resource.data.reactions[request.auth.uid].size() <= 32
+            )
+          )
         )
         || (
           resource.data.senderUid != request.auth.uid

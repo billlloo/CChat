@@ -9,6 +9,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -32,7 +33,7 @@ import {
   uploadBytesResumable,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
-import { auth, db, storage, functions, firebaseConfigReady, restGetDoc, restListCollection, restQueryMessages } from './firebase-service.js?v=2.4.8';
+import { auth, db, storage, functions, firebaseConfigReady, restGetDoc, restListCollection, restQueryMessages } from './firebase-service.js?v=2.4.9';
 
 let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';
@@ -216,7 +217,7 @@ function friendlyError(err) {
 
 function showAuth() {
   hideSplash();
-  const sheet = document.getElementById('msgSheetOverlay');
+  const sheet = document.getElementById('msgMenuOverlay');
   if (sheet) { sheet.classList.remove('show'); sheet.style.display = 'none'; }
   authWrap.style.display = 'flex';
   chatWrap.style.display = 'none';
@@ -683,6 +684,9 @@ function normalizeMessage(id, data) {
     created_at: new Date(createdAtMs).toISOString(),
     editedAtMs,
     readBy: data.readBy || {},
+    reactions: (data.reactions && typeof data.reactions === 'object')
+      ? Object.fromEntries(Object.entries(data.reactions).filter(([, v]) => typeof v === 'string' && v))
+      : {},
   };
 }
 
@@ -1002,6 +1006,7 @@ async function renameUser(target, next) {
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
+      reactions: {},
       linkPreview: null,
     });
     return true;
@@ -1249,7 +1254,7 @@ function rowSignature(msg, showTime) {
     msg.editedAtMs, msg.replyToId, quoted ? quoted.senderName : '',
     quoted ? quoteSnippet(quoted) : '', showTime,
     msg.senderUid === me.uid ? isReadByOther(msg) : '', JSON.stringify(msg.linkPreview || null),
-    me.role, pinnedIds.includes(msg.id), msg.durationSec,
+    me.role, pinnedIds.includes(msg.id), msg.durationSec, JSON.stringify(msg.reactions || {}),
   ]);
 }
 
@@ -1500,40 +1505,170 @@ function buildVoicePlayer(msg) {
 // 橫向滑動先會派 pointermove 俾我哋；直向郁得多就放棄手勢，唔阻捲動。
 const SWIPE_REPLY_THRESHOLD = 56; // 滑過呢個距離（px）放手就觸發回覆
 const LONG_PRESS_MS = 500;
-// 彈起式功能列表（bottom sheet）：單例 overlay，同一時間只開一個。
-// 撳半透明背景、向下滑、取消掣、Esc 都收起；揀完功能即收起。
-const msgSheetOverlay = document.getElementById('msgSheetOverlay');
-const msgSheet = document.getElementById('msgSheet');
-const msgSheetItems = document.getElementById('msgSheetItems');
-let msgSheetCloseTimer = null;
-const SHEET_ICONS = {
-  reply: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 7 7v3"/></svg>',
-  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3.5 3.5a1 1 0 0 1-.7 1.5H7.2a1 1 0 0 1-.7-1.5L10 10z"/><path d="M12 15v6"/></svg>',
-  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3.5a2.8 2.8 0 0 1 4 4L8 20.5l-5 1 1-5z"/></svg>',
-  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>',
-};
-function closeMessageSheet() {
-  if (msgSheetOverlay.style.display === 'none') return;
-  msgSheetOverlay.classList.remove('show');
-  msgSheet.style.transform = '';
-  clearTimeout(msgSheetCloseTimer);
-  msgSheetCloseTimer = setTimeout(() => {
-    msgSheetOverlay.style.display = 'none';
-    msgSheetItems.textContent = '';
-  }, 240);
+// 長按選單（WhatsApp 款）：背景模糊變暗、氣泡浮起、上面 emoji 反應列、
+// 下面功能列表卡；單例 overlay，撳背景／Esc 收起，揀完即收。
+const msgMenuOverlay = document.getElementById('msgMenuOverlay');
+const msgMenuWrap = document.getElementById('msgMenuWrap');
+const reactionBar = document.getElementById('reactionBar');
+const emojiPicker = document.getElementById('emojiPicker');
+const emojiGrid = document.getElementById('emojiGrid');
+const msgMenuBubble = document.getElementById('msgMenuBubble');
+const msgMenuItems = document.getElementById('msgMenuItems');
+let msgMenuCloseTimer = null;
+let msgMenuMsg = null;
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '👌'];
+const MORE_REACTIONS = ['😀','😁','🤣','😊','😍','😘','😎','🤔','😴','😭','😡','🥺','😱','🤯','🥳','😇','🙂','😉','😅','🤗','🫡','👏','🙌','💪','🔥','✨','🎉','💯','❤️‍🔥','💔','👀','🫶','🤝','👋','✌️','🤞','🖖','🐶','🐱','🌸','🍀','☀️','🌙','⭐','💤','✅','❌','❓'];
+
+let toastTimer = null;
+function showToast(text) {
+  let toast = document.getElementById('toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'toast';
+    document.body.appendChild(toast);
+  }
+  toast.textContent = text;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
 }
-function openMessageSheet(msg) {
-  clearTimeout(msgSheetCloseTimer);
+async function copyTextFallback(text) {
+  // iOS Safari 後備：clipboard API 唔可用／被拒嗰陣用隱藏 textarea + execCommand
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+async function copyMessage(msg) {
+  try {
+    if (msg.type === 'image' && msg.mediaUrl) {
+      // 圖片：複製圖片本身去剪貼簿（ClipboardItem 用 Promise 保住 iOS 用戶手勢）；
+      // 唔支援／失敗就後備複製圖片連結，並講明
+      if (navigator.clipboard && window.ClipboardItem) {
+        try {
+          const blobPromise = fetch(msg.mediaUrl).then(async (res) => {
+            if (!res.ok) throw new Error('fetch failed');
+            const blob = await res.blob();
+            if (blob.type === 'image/png') return blob;
+            // Safari 剪貼簿只收 PNG：經 canvas 轉換
+            const bmp = await createImageBitmap(blob);
+            const canvas = document.createElement('canvas');
+            canvas.width = bmp.width; canvas.height = bmp.height;
+            canvas.getContext('2d').drawImage(bmp, 0, 0);
+            return new Promise((resolve, reject) => canvas.toBlob(
+              (b) => (b ? resolve(b) : reject(new Error('convert failed'))), 'image/png'));
+          });
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
+          showToast('已複製圖片');
+          return;
+        } catch { /* 落後備 */ }
+      }
+      const ok = await copyTextFallback(msg.mediaUrl)
+        .catch(() => false);
+      if (!ok && navigator.clipboard) await navigator.clipboard.writeText(msg.mediaUrl);
+      showToast('已複製圖片連結');
+      return;
+    }
+    // 文字（包括連結訊息）：複製文字內容，連結自然跟住
+    const text = msg.text || '';
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try { await navigator.clipboard.writeText(text); showToast('已複製'); return; }
+      catch { /* 落後備 */ }
+    }
+    if (await copyTextFallback(text)) showToast('已複製');
+    else showAlert('複製唔到，請長按文字手動複製');
+  } catch (err) {
+    showAlert('複製唔到：' + friendlyError(err));
+  }
+}
+async function toggleReaction(msg, emoji) {
+  const mine = (msg.reactions || {})[me.uid];
+  try {
+    await updateDoc(doc(db, 'messages', msg.id), {
+      [`reactions.${me.uid}`]: mine === emoji ? deleteField() : emoji,
+    });
+  } catch (err) {
+    showAlert(friendlyError(err));
+  }
+}
+function closeMessageMenu() {
+  if (msgMenuOverlay.style.display === 'none') return;
+  msgMenuOverlay.classList.remove('show');
+  clearTimeout(msgMenuCloseTimer);
+  msgMenuCloseTimer = setTimeout(() => {
+    msgMenuOverlay.style.display = 'none';
+    msgMenuBubble.textContent = '';
+    msgMenuItems.textContent = '';
+    reactionBar.textContent = '';
+    emojiGrid.textContent = '';
+    emojiPicker.style.display = 'none';
+    msgMenuMsg = null;
+  }, 220);
+}
+function openMessageMenu(msg, sourceBubble) {
+  clearTimeout(msgMenuCloseTimer);
+  msgMenuMsg = msg;
   const own = msg.senderUid === me.uid;
-  document.getElementById('msgSheetSender').textContent =
-    msg.senderName + (own ? '（你）' : '');
-  document.getElementById('msgSheetText').textContent =
-    msg.type === 'image' ? '圖片'
-      : msg.type === 'voice' ? '🎤 語音訊息'
-        : (msg.text.length > 80 ? msg.text.slice(0, 80) + '…' : msg.text);
-  msgSheetItems.textContent = '';
+  msgMenuWrap.className = own ? 'own' : '';
+  // 反應列：常用 7 個 + ＋開完整選擇；自己已俾嘅反應高亮，再撳取消
+  reactionBar.textContent = '';
+  const mine = (msg.reactions || {})[me.uid];
+  QUICK_REACTIONS.forEach((emoji) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'reaction-btn' + (mine === emoji ? ' mine' : '');
+    btn.textContent = emoji;
+    btn.setAttribute('aria-label', '反應 ' + emoji);
+    btn.addEventListener('click', () => { closeMessageMenu(); toggleReaction(msg, emoji); });
+    reactionBar.appendChild(btn);
+  });
+  const moreBtn = document.createElement('button');
+  moreBtn.type = 'button';
+  moreBtn.className = 'reaction-btn reaction-more';
+  moreBtn.textContent = '＋';
+  moreBtn.setAttribute('aria-label', '更多表情');
+  moreBtn.addEventListener('click', () => {
+    const open = emojiPicker.style.display !== 'none';
+    emojiPicker.style.display = open ? 'none' : 'block';
+  });
+  reactionBar.appendChild(moreBtn);
+  emojiGrid.textContent = '';
+  emojiPicker.style.display = 'none';
+  MORE_REACTIONS.forEach((emoji) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'emoji-grid-btn' + (mine === emoji ? ' mine' : '');
+    btn.textContent = emoji;
+    btn.addEventListener('click', () => { closeMessageMenu(); toggleReaction(msg, emoji); });
+    emojiGrid.appendChild(btn);
+  });
+  // 氣泡浮起：複製原氣泡（文字／圖片／語音／連結預覽都照樣），
+  // 長內容 max-height 內部捲，唔超出畫面；複製體唔俾撳連結／播語音
+  msgMenuBubble.textContent = '';
+  const src = sourceBubble || list.querySelector(`[data-id="${CSS.escape(msg.id)}"] .bubble`);
+  if (src) {
+    const clone = src.cloneNode(true);
+    clone.classList.add('menu-bubble-clone');
+    clone.removeAttribute('id');
+    clone.querySelectorAll('audio').forEach((a) => a.remove());
+    clone.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); }, true);
+    msgMenuBubble.appendChild(clone);
+  }
+  // 功能列表卡
+  msgMenuItems.textContent = '';
   const items = [
     { icon: 'reply', label: '回覆', run: () => setReply(msg) },
+    ...(msg.type === 'text' || msg.type === 'image'
+      ? [{ icon: 'copy', label: '複製', run: () => copyMessage(msg) }]
+      : []),
     {
       icon: 'pin',
       label: pinnedIds.includes(msg.id) ? '取消置頂' : '置頂',
@@ -1554,53 +1689,20 @@ function openMessageSheet(msg) {
     const label = document.createElement('span');
     label.textContent = item.label;
     btn.appendChild(label);
-    btn.addEventListener('click', () => { closeMessageSheet(); item.run(); });
-    msgSheetItems.appendChild(btn);
+    btn.addEventListener('click', () => { closeMessageMenu(); item.run(); });
+    msgMenuItems.appendChild(btn);
   });
-  msgSheet.style.transform = '';
-  msgSheetOverlay.style.display = 'flex';
+  msgMenuOverlay.style.display = 'flex';
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    msgSheetOverlay.classList.add('show');
+    msgMenuOverlay.classList.add('show');
   }));
 }
-msgSheetOverlay.addEventListener('click', (e) => {
-  if (e.target === msgSheetOverlay) closeMessageSheet();
+msgMenuOverlay.addEventListener('click', (e) => {
+  if (e.target === msgMenuOverlay) closeMessageMenu();
 });
-document.getElementById('msgSheetCancel').addEventListener('click', closeMessageSheet);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeMessageSheet();
+  if (e.key === 'Escape') closeMessageMenu();
 });
-// 向下滑收起：喺 grab handle／摘要區拖，卡跟手指郁，過門檻放手收起，唔夠彈返
-(function attachSheetDrag() {
-  const drag = document.getElementById('msgSheetDrag');
-  let pointerId = null;
-  let startY = 0;
-  drag.addEventListener('pointerdown', (e) => {
-    if (!e.isPrimary) return;
-    pointerId = e.pointerId;
-    startY = e.clientY;
-    msgSheet.style.transition = 'none';
-    try { drag.setPointerCapture(e.pointerId); } catch { /* 唔支援就算 */ }
-  });
-  drag.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== pointerId) return;
-    const dy = Math.max(0, e.clientY - startY);
-    msgSheet.style.transform = `translateY(${dy}px)`;
-  });
-  function endDrag(e, cancelled) {
-    if (e.pointerId !== pointerId) return;
-    const dy = e.clientY - startY;
-    pointerId = null;
-    msgSheet.style.transition = '';
-    if (!cancelled && dy > 70) {
-      closeMessageSheet();
-    } else {
-      msgSheet.style.transform = '';
-    }
-  }
-  drag.addEventListener('pointerup', (e) => endDrag(e, false));
-  drag.addEventListener('pointercancel', (e) => endDrag(e, true));
-})();
 function attachMessageGestures(row, bubble, msg) {
   const icon = document.createElement('div');
   icon.className = 'swipe-reply-icon';
@@ -1634,7 +1736,7 @@ function attachMessageGestures(row, bubble, msg) {
   // 桌面右鍵同長按一樣出選單，順便擋 iOS 長按 callout
   bubble.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    openMessageSheet(msg);
+    openMessageMenu(msg, bubble);
   });
 
   bubble.addEventListener('pointerdown', (e) => {
@@ -1648,7 +1750,7 @@ function attachMessageGestures(row, bubble, msg) {
       if (mode) return;
       mode = 'long';
       suppressClickUntil = Date.now() + 600;
-      openMessageSheet(msg);
+      openMessageMenu(msg, bubble);
       if (navigator.vibrate) navigator.vibrate(10);
     }, LONG_PRESS_MS);
   });
@@ -1794,6 +1896,24 @@ function buildRow(msg, showTime) {
   }
   bubble.appendChild(meta);
 
+  // Emoji 反應徽章：氣泡角小圓徽，兩個人嘅反應都顯示（同款合併計數）
+  const reactionEntries = Object.entries(msg.reactions || {});
+  if (reactionEntries.length) {
+    row.classList.add('has-reactions');
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.className = 'reaction-badge';
+    const counts = new Map();
+    reactionEntries.forEach(([, emoji]) => counts.set(emoji, (counts.get(emoji) || 0) + 1));
+    badge.textContent = [...counts.entries()]
+      .map(([emoji, n]) => emoji + (n > 1 ? ' ' + n : '')).join(' ');
+    badge.title = reactionEntries
+      .map(([uid, emoji]) => `${(usersById.get(uid) || {}).username || '用戶'} ${emoji}`).join('、');
+    badge.setAttribute('aria-label', '反應：' + badge.title);
+    badge.addEventListener('click', (e) => { e.stopPropagation(); openMessageMenu(msg, bubble); });
+    bubble.appendChild(badge);
+  }
+
   row.appendChild(bubble);
   attachMessageGestures(row, bubble, msg);
   return row;
@@ -1938,6 +2058,7 @@ async function sendText() {
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
+      reactions: {},
       linkPreview: null,
     });
     if (currentView.kind === 'folder' && !msgMatchesFolder({ type: 'text', text }, folderById(currentView.id))) {
@@ -2130,6 +2251,7 @@ async function uploadPendingImage(item, roomId, replyToId) {
       createdAt: serverTimestamp(),
       editedAt: null,
       readBy: {},
+      reactions: {},
       linkPreview: null,
     });
   } catch (err) {
@@ -2718,6 +2840,7 @@ document.getElementById('voiceBtn').addEventListener('click', async () => {
           createdAt: serverTimestamp(),
           editedAt: null,
           readBy: {},
+          reactions: {},
           linkPreview: null,
         });
         cancelReply();
