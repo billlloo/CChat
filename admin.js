@@ -24,7 +24,7 @@ import {
   ref,
   uploadBytes,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { auth, db, storage, firebaseConfigReady, restGetDoc, restListCollection, restUploadStorage, restDeleteStorage, restSetDocWithServerTime, APP_VERSION } from './firebase-service.js?v=2.4.9';
+import { auth, db, storage, firebaseConfigReady, restGetDoc, restListCollection, restUploadStorage, restDeleteStorage, restSetDocWithServerTime, APP_VERSION } from './firebase-service.js?v=2.5.0';
 const versionEl = document.getElementById('versionText');
 if (versionEl) versionEl.textContent = 'v' + APP_VERSION;
 

@@ -33,7 +33,7 @@ import {
   uploadBytesResumable,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
-import { auth, db, storage, functions, firebaseConfigReady, restGetDoc, restListCollection, restQueryMessages } from './firebase-service.js?v=2.4.9';
+import { auth, db, storage, functions, firebaseConfigReady, restGetDoc, restListCollection, restQueryMessages } from './firebase-service.js?v=2.5.0';
 
 let me = null; // { uid, username, role, avatarUrl, avatarPath, backgroundUrl, backgroundPath, lastSeenAt }
 let roomName = '私人 Chatroom';
@@ -1507,7 +1507,18 @@ const SWIPE_REPLY_THRESHOLD = 56; // 滑過呢個距離（px）放手就觸發�
 const LONG_PRESS_MS = 500;
 // 長按選單（WhatsApp 款）：背景模糊變暗、氣泡浮起、上面 emoji 反應列、
 // 下面功能列表卡；單例 overlay，撳背景／Esc 收起，揀完即收。
-const msgMenuOverlay = document.getElementById('msgMenuOverlay');
+let msgMenuOverlay = document.getElementById('msgMenuOverlay');
+if (!msgMenuOverlay) {
+  // 舊 cache HTML／JS 版本不一致防禦：冇 overlay 就即場建立，唔好靜默無反應
+  msgMenuOverlay = document.createElement('div');
+  msgMenuOverlay.id = 'msgMenuOverlay';
+  msgMenuOverlay.style.display = 'none';
+  msgMenuOverlay.innerHTML = '<div id="msgMenuWrap"><div id="reactionBar" role="group" aria-label="Emoji 反應"></div>'
+    + '<div id="emojiPicker" style="display:none"><div id="emojiGrid"></div></div>'
+    + '<div id="msgMenuBubble"></div>'
+    + '<div id="msgMenuCard" role="dialog" aria-modal="true" aria-label="訊息功能"><div id="msgMenuItems"></div></div></div>';
+  document.body.appendChild(msgMenuOverlay);
+}
 const msgMenuWrap = document.getElementById('msgMenuWrap');
 const reactionBar = document.getElementById('reactionBar');
 const emojiPicker = document.getElementById('emojiPicker');
@@ -1516,6 +1527,13 @@ const msgMenuBubble = document.getElementById('msgMenuBubble');
 const msgMenuItems = document.getElementById('msgMenuItems');
 let msgMenuCloseTimer = null;
 let msgMenuMsg = null;
+const SHEET_ICONS = {
+  reply: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 7 7v4"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 7 3 3H7l3-3z"/><path d="M12 14v7"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>',
+};
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '👌'];
 const MORE_REACTIONS = ['😀','😁','🤣','😊','😍','😘','😎','🤔','😴','😭','😡','🥺','😱','🤯','🥳','😇','🙂','😉','😅','🤗','🫡','👏','🙌','💪','🔥','✨','🎉','💯','❤️‍🔥','💔','👀','🫶','🤝','👋','✌️','🤞','🖖','🐶','🐱','🌸','🍀','☀️','🌙','⭐','💤','✅','❌','❓'];
 
@@ -1614,6 +1632,44 @@ function closeMessageMenu() {
   }, 220);
 }
 function openMessageMenu(msg, sourceBubble) {
+  try {
+    openMessageMenuInner(msg, sourceBubble);
+  } catch (err) {
+    // 防禦：浮起款任何一步出錯，退回簡單列表，唔好長按靜默無反應
+    console.error('openMessageMenu failed, fallback to simple list', err);
+    try { openMessageMenuFallback(msg); } catch { showAlert('開唔到訊息選單，請重新整理再試'); }
+  }
+}
+function openMessageMenuFallback(msg) {
+  clearTimeout(msgMenuCloseTimer);
+  msgMenuMsg = msg;
+  const own = msg.senderUid === me.uid;
+  msgMenuWrap.className = own ? 'own' : '';
+  reactionBar.textContent = '';
+  emojiGrid.textContent = '';
+  emojiPicker.style.display = 'none';
+  msgMenuBubble.textContent = '';
+  msgMenuItems.textContent = '';
+  const items = [
+    { label: '回覆', run: () => setReply(msg) },
+    ...(msg.type === 'text' || msg.type === 'image'
+      ? [{ label: '複製', run: () => copyMessage(msg) }] : []),
+    { label: pinnedIds.includes(msg.id) ? '取消置頂' : '置頂', run: () => togglePin(msg) },
+  ];
+  if (own && msg.type === 'text') items.push({ label: '編輯', run: () => editMessage(msg) });
+  if (own || me.role === 'admin') items.push({ label: '刪除', danger: true, run: () => deleteMessage(msg) });
+  items.forEach((item) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sheet-item' + (item.danger ? ' danger' : '');
+    btn.textContent = item.label;
+    btn.addEventListener('click', () => { closeMessageMenu(); item.run(); });
+    msgMenuItems.appendChild(btn);
+  });
+  msgMenuOverlay.style.display = 'flex';
+  msgMenuOverlay.classList.add('show');
+}
+function openMessageMenuInner(msg, sourceBubble) {
   clearTimeout(msgMenuCloseTimer);
   msgMenuMsg = msg;
   const own = msg.senderUid === me.uid;
@@ -1759,17 +1815,17 @@ function attachMessageGestures(row, bubble, msg) {
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
     if (!mode) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+      if (Math.abs(dy) > 14 && Math.abs(dy) >= Math.abs(dx)) {
         mode = 'scroll';
         clearLongTimer();
         return;
       }
-      if (dx > 10 && dx > Math.abs(dy)) {
+      if (dx > 14 && dx > Math.abs(dy)) {
         mode = 'swipe';
         clearLongTimer();
         icon.style.left = Math.max(0, bubble.offsetLeft - 40) + 'px';
         try { bubble.setPointerCapture(e.pointerId); } catch { /* 唔支援就算 */ }
-      } else if (Math.abs(dx) > 10) {
+      } else if (Math.abs(dx) > 14) {
         // 向左滑唔做嘢，當放棄，避免之後突然跳去 swipe
         mode = 'scroll';
         clearLongTimer();

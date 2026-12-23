@@ -1,4 +1,4 @@
-# CChat — 私人 Chatroom v2.4.9
+# CChat — 私人 Chatroom v2.5.0
 
 兩位成員用嘅私人聊天室。前端係靜態網站，部署喺 GitHub Pages；登入、訊息、圖片同推播分別用 Firebase Authentication、Cloud Firestore、Cloud Storage、Cloud Functions 同 Web Push。
 
@@ -153,6 +153,10 @@ Firestore 要有兩個 `members` 文件，文件 ID 必須同 Authentication UID
 - 定期睇 Firebase **Usage and billing**；預算提示唔等於用量上限。
 
 ## 版本記錄
+
+### v2.5.0
+
+- 修長按訊息無反應（v2.4.9 真機 bug）：功能列表圖示表 `SHEET_ICONS` 喺改 WhatsApp 款長按嗰陣漏咗定義，開選單去到砌列表嗰步 throw error，overlay 未顯示就死，長按得氣泡變暗冇選單。補返圖示定義；開選單加防禦——浮起款任何一步出錯自動退回簡單列表（回覆／複製／置頂／編輯／刪除），唔再靜默無反應；舊 cache HTML 冇 overlay 元素嗰陣即場建立，防 HTML／JS 版本不一致；長按移動取消門檻由 10px 放寬到 14px，手指微震唔取消長按。
 
 ### v2.4.9
 
